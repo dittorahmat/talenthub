@@ -17,6 +17,7 @@ import { PipelineStats } from '../components/PipelineStats'
 import { CandidateDetailModal } from '../components/CandidateDetailModal'
 import { AddCandidateForm } from '../components/AddCandidateForm'
 import { TalentPoolPanel } from '../components/TalentPoolPanel'
+import { AssessmentPackageModal } from '../components/AssessmentPackageModal'
 import { SearchIcon } from '../components/Icons'
 import { WorkspaceSwitcher } from '../components/WorkspaceSwitcher'
 import { CreditPill } from '../components/CreditPill'
@@ -33,6 +34,7 @@ interface KanbanBoardProps {
 export const KanbanBoard: React.FC<KanbanBoardProps> = ({ jobId, onBack }) => {
   const { currentOrg } = useOrg()
   const [job, setJob] = useState<any>(null)
+  const [showAssessmentModal, setShowAssessmentModal] = useState(false)
   const [candidates, setCandidates] = useState<Candidate[]>([])
   const [loading, setLoading] = useState(true)
   const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null)
@@ -322,6 +324,16 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ jobId, onBack }) => {
           >
             Talent Pool
           </button>
+          <button
+            type="button"
+            onClick={() => setShowAssessmentModal(true)}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            <svg className="h-3.5 w-3.5 text-teal-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+            </svg>
+            Asesmen Pilihan Ganda
+          </button>
         </div>
 
         {activeTab === 'talent-pool' ? (
@@ -471,6 +483,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ jobId, onBack }) => {
             }}
           />
         )}
+
+        <AssessmentPackageModal
+          jobId={jobId}
+          jobTitle={job?.title || 'Lowongan'}
+          isOpen={showAssessmentModal}
+          onClose={() => setShowAssessmentModal(false)}
+        />
       </div>
     </div>
   )

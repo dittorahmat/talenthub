@@ -273,5 +273,30 @@ export const dataAccessAuditLogs = sqliteTable('data_access_audit_logs', {
   createdAt: text('created_at').notNull(),
 })
 
+export const assessments = sqliteTable('assessments', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  organizationId: integer('organization_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  jobId: integer('job_id').notNull().references(() => jobs.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  durationMinutes: integer('duration_minutes').notNull().default(30),
+  autoTriggerMinScore: integer('auto_trigger_min_score'),
+  isActive: integer('is_active').notNull().default(1),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+export const assessmentQuestions = sqliteTable('assessment_questions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  assessmentId: integer('assessment_id').notNull().references(() => assessments.id, { onDelete: 'cascade' }),
+  organizationId: integer('organization_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  prompt: text('prompt').notNull(),
+  type: text('type').notNull().default('multiple_choice'),
+  optionsJson: text('options_json').notNull(),
+  correctOptionIndex: integer('correct_option_index').notNull(),
+  weight: integer('weight').notNull().default(10),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+})
+
 
 

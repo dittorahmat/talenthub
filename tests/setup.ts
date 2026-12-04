@@ -104,6 +104,31 @@ db.exec(`
     consent_given_at TEXT,
     anonymized_at TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS assessments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    duration_minutes INTEGER NOT NULL DEFAULT 30,
+    auto_trigger_min_score INTEGER,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS assessment_questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    assessment_id INTEGER NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    prompt TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'multiple_choice',
+    options_json TEXT NOT NULL,
+    correct_option_index INTEGER NOT NULL,
+    weight INTEGER NOT NULL DEFAULT 10,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
 `)
 
 try {
