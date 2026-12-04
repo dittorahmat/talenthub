@@ -90,6 +90,7 @@ db.exec(`
     source TEXT DEFAULT 'JobStreet',
     status TEXT NOT NULL DEFAULT 'Applied',
     job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    source_applicant_id INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     screening_status TEXT DEFAULT 'pending',
@@ -99,8 +100,25 @@ db.exec(`
     screening_verdict TEXT,
     screening_matched TEXT,
     screening_missing TEXT,
-    screening_exp_years INTEGER
+    screening_exp_years INTEGER,
+    consent_given_at TEXT,
+    anonymized_at TEXT
   );
+`)
+
+try {
+  db.exec(`ALTER TABLE applicants ADD COLUMN consent_given_at TEXT;`)
+} catch {
+  // Column already exists
+}
+
+try {
+  db.exec(`ALTER TABLE applicants ADD COLUMN anonymized_at TEXT;`)
+} catch {
+  // Column already exists
+}
+
+db.exec(`
 
   CREATE TABLE IF NOT EXISTS notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -208,6 +226,17 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS data_access_audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    applicant_id INTEGER NOT NULL REFERENCES applicants(id) ON DELETE CASCADE,
+    actor_type TEXT NOT NULL,
+    actor_id TEXT,
+    action TEXT NOT NULL,
+    metadata TEXT,
+    created_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS outreach_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -267,6 +296,14 @@ if (jobColumns.length > 0) {
   }
   if (!names.has('daily_public_screening_cap')) {
     db.exec('ALTER TABLE jobs ADD COLUMN daily_public_screening_cap INTEGER DEFAULT 20;')
+  }
+}
+
+const applicantColumns = db.prepare('PRAGMA table_info(applicants)').all() as Array<{ name: string }>
+if (applicantColumns.length > 0) {
+  const names = new Set(applicantColumns.map((col) => col.name))
+  if (!names.has('source_applicant_id')) {
+    db.exec('ALTER TABLE applicants ADD COLUMN source_applicant_id INTEGER;')
   }
 }
 

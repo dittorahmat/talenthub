@@ -4,6 +4,7 @@ import { organizations, jobs, applicants, activities } from '../db/schema'
 import { eq, and, desc, sql } from 'drizzle-orm'
 import { putDocument, contentTypeForFilename } from '../services/documentStorage'
 import { parsePipelineStages } from '../utils/pipelineStages'
+import { recordDataAccessAuditLog } from '../services/auditLog'
 import crypto from 'crypto'
 
 export const publicCareersRouter = new Hono()
@@ -152,12 +153,21 @@ publicCareersRouter.post('/:orgSlug/jobs/:jobId/apply', async (c) => {
       resumeFilename,
       resumeUrl,
       screeningStatus: 'pending',
+      consentGivenAt: now,
       createdAt: now,
       updatedAt: now,
     })
     .returning()
 
   const applicant = insertedApplicant[0]
+
+  await recordDataAccessAuditLog({
+    organizationId: org.id,
+    applicantId: applicant.id,
+    actorType: 'SYSTEM',
+    actorId: 'public-careers',
+    action: 'CONSENT_RECORDED',
+  })
 
   // Credit Protection & Auto-Screening trigger if enabled on job (Ticket 05)
   if (job.autoScreenPublic && resumePath && fileBuffer) {

@@ -84,6 +84,26 @@ export interface ApplicantDetail extends Candidate {
   notes: NoteItem[]
   activities: ActivityItem[]
   interview_questions?: string[]
+  consentGivenAt?: string | null
+  anonymizedAt?: string | null
+  retentionExpired?: boolean
+}
+
+export interface DataAccessAuditLog {
+  id: number
+  organizationId: number
+  applicantId: number
+  actorType: 'USER' | 'PUBLIC_SHARE' | 'SYSTEM'
+  actorId: string | null
+  action:
+    | 'CONSENT_RECORDED'
+    | 'VIEW_DETAIL'
+    | 'VIEW_RESUME'
+    | 'EXPORT_SUMMARY'
+    | 'SHARE_LINK_CREATED'
+    | 'SHARE_LINK_ACCESSED'
+  metadata: string | null
+  createdAt: string
 }
 
 export interface InboxItem {
@@ -480,6 +500,9 @@ export const TalentHubClient = {
     get: (id: number): Promise<ApplicantDetail> => {
       return request<ApplicantDetail>(`/api/applicants/${id}`)
     },
+    getAuditLogs: (id: number): Promise<{ logs: DataAccessAuditLog[] }> => {
+      return request<{ logs: DataAccessAuditLog[] }>(`/api/applicants/${id}/audit-logs`)
+    },
     create: (data: CreateApplicantInput): Promise<Candidate> => {
       return request<Candidate>('/api/applicants', {
         method: 'POST',
@@ -617,6 +640,20 @@ export const TalentHubClient = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content }),
+      })
+    },
+  },
+
+  retention: {
+    getAlerts: (): Promise<{
+      count: number
+      applicants: Array<{ id: number; name: string; jobId: number; createdAt: string; consentGivenAt: string | null }>
+    }> => {
+      return request('/api/applicants/retention-alerts')
+    },
+    anonymizeApplicant: (applicantId: number): Promise<ApplicantDetail> => {
+      return request<ApplicantDetail>(`/api/applicants/${applicantId}/anonymize`, {
+        method: 'POST',
       })
     },
   },

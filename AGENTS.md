@@ -52,8 +52,13 @@
   - Konfigurasi preload tes (`tests/setup.ts`) otomatis menginisialisasi skema tabel dasar D1/SQLite (`user`, `session`, `account`, `organizations`, `jobs`, `applicants`, `inbox_items`, dll.) secara idempoten jika file database lokal kosong atau belum di-seed, sehingga suite tes tidak boleh berasumsi manual seed sebelum dijalankan.
 - **Subagent Concurrency & Scoped Iteration**:
   - Saat mengimplementasikan tiket dalam subagent atau memperbaiki temuan review, gunakan *targeted test execution* (`bun test tests/<specific-file>.test.ts`) selama siklus red-green-refactor untuk menghemat waktu dan token, dan jalankan verifikasi penuh (`bun run check && bun run test`) hanya pada gerbang final integrasi.
+  - Pada Windows, subagent di worktree terpisah cukup melakukan `git add` atas perubahannya dan membiarkan koordinator menjalankan `git -C <worktree> commit` + `merge` agar terhindar dari kendala sandbox `env.exe` pada git pre-commit hook.
 - **Service Layer Drizzle Queries**:
   - Seluruh operasi query Drizzle di `src/services/` dan `src/api/` WAJIB menggunakan metode asynchronous (`await db.select()...`, `await db.insert()...`). Pemanggilan synchronous `.get()`, `.all()`, atau `.run()` dilarang keras dan otomatis diblokir oleh linter `scripts/lint-code-standards.mjs`.
+- **Route, Schema Enum, & Role Guard Hygiene**:
+  - Dilarang mendefinisikan route handler Hono duplikat pada path & HTTP method yang sama di satu router.
+  - Setiap `enum` kolom Drizzle di `src/db/schema.ts` wajib sinkron 1:1 dengan union type domain di `src/services/` (misal `AuditAction`).
+  - Role guard untuk operasi administratif organisasi (seperti retensi/anonymize) wajib menyertakan `'owner'` bersama `'admin'` dan `'superadmin'`, serta query rekomendasi kandidat wajib memfilter `isNull(applicants.anonymizedAt)`.
 - Dokumentasi akun default pengujian dan alur Better Auth tersimpan di [docs/auth-setup.md](docs/auth-setup.md).
 - **Navigation Pointers**:
   - Tenancy & Auth context: `src/middleware/orgContext.ts` (`requireTenant`), `src/api/auth.ts` (`SerializedUser`).
@@ -84,7 +89,7 @@
   - **Scope Discipline in Refactoring**: Saat merapikan/menyeragamkan styling tampilan (UI restyle task), dilarang merombak kontrak API backend atau menambah fitur mutasi data tak diminta tanpa kesepakatan eksplisit. DILARANG mengubah nama key payload request (misal: mengubah `note` menjadi `description`) atau memalsukan tipe response (`as Type` ad-hoc) yang bertentangan dengan implementasi route backend yang sesungguhnya.
   - **Side-Effect Free Controls**: Tombol utilitas pembantu input form (seperti tombol Quick Presets angka `+50`, `+100`, dsb.) hanya bertugas mempopulasi/mengisi nilai input form secara reaktif; DILARANG memicu mutasi data / auto-submit ke backend secara implisit tanpa penekanan tombol submit/eksekusi utama oleh pengguna.
 - **Anti-Generic AI Slop**: Dilarang menggunakan generic AI templates (seperti teks headline 3 baris rata tengah seragam tanpa hierarki, badge hiasan tanpa fungsi, card berulang dengan background gradient pelangi murahan, border tebal tak beraturan, atau floating glowing blur berlebihan).
-  - **Zero Decorative Emojis**: Dilarang menggunakan emoji dekoratif sebagai elemen UI (seperti `🛡️`, `🔒`, `⚡`, `🏢`, `🔄`, `✕`, `⚠`, `📱`, `🏦`) di tombol, header, kartu paket, modal, maupun judul halaman. Selalu gunakan ikon SVG monokrom semantik atau tipografi tegas.
+  - **Zero Decorative Emojis**: Dilarang menggunakan emoji dekoratif sebagai elemen UI (seperti `🛡️`, `🔒`, `⚡`, `🏢`, `🔄`, `✕`, `⚠`, `📱`, `🏦`) di tombol, header, kartu paket, modal, maupun judul halaman. Selalu gunakan ikon SVG monokrom semantik atau tipografi tegas (pastikan tombol ikon seperti `Tutup modal` selalu berisi SVG, bukan tombol kosong).
   - **No New Inline Styles on Added Elements**: Elemen antarmuka baru (tombol, tautan, teks keterangan, dsb.) WAJIB menggunakan utility classes Tailwind v4 (misal: `className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold..."`) dan DILARANG menambah inline style soup baru (`style={{ ... }}`).
   - **Reusable Domain Helpers & Zero URL Slicing in Components**: Logika normalisasi string domain (seperti normalisasi nomor telepon ke format E.164) dan konstruksi tautan eksternal (`https://wa.me/...`, `mailto:...`) WAJIB diekstrak ke utility helper terpusat (`src/utils/outreach.ts`); dilarang melakukan regex sanitasi atau string slicing URL berulang secara ad-hoc di level komponen view.
   - **Objective Scoring & Pure Metric Weighting**:
@@ -148,7 +153,7 @@
 
 ### Issue tracker
 
-Issues and specs live as local markdown under `.scratch/` (no git remote). See `docs/agents/issue-tracker.md`.
+Issues and specs live as local markdown under `.scratch/` (git remote `origin`: `https://github.com/dittorahmat/talenthub.git`). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

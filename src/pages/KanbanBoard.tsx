@@ -16,6 +16,7 @@ import { CandidateCard, Candidate } from '../components/CandidateCard'
 import { PipelineStats } from '../components/PipelineStats'
 import { CandidateDetailModal } from '../components/CandidateDetailModal'
 import { AddCandidateForm } from '../components/AddCandidateForm'
+import { TalentPoolPanel } from '../components/TalentPoolPanel'
 import { SearchIcon } from '../components/Icons'
 import { WorkspaceSwitcher } from '../components/WorkspaceSwitcher'
 import { CreditPill } from '../components/CreditPill'
@@ -41,6 +42,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ jobId, onBack }) => {
   const [scoreBandFilter, setScoreBandFilter] = useState<string>('All')
   const [showAddModal, setShowAddModal] = useState(false)
   const [activeMobileStage, setActiveMobileStage] = useState<string>(DEFAULT_STAGES[0])
+  const [activeTab, setActiveTab] = useState<'pipeline' | 'talent-pool'>('pipeline')
 
   // Derive dynamic stages from job configuration or fallback to defaults
   const activeStages: string[] = React.useMemo(() => {
@@ -292,6 +294,40 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ jobId, onBack }) => {
           </div>
         </div>
 
+        {/* View Switcher: Pipeline vs Talent Pool */}
+        <div className="mb-4 flex items-center gap-2 border-b border-slate-200 pb-3" role="tablist" aria-label="Tampilan Lowongan">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'pipeline'}
+            onClick={() => setActiveTab('pipeline')}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'pipeline'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            Pipeline ({candidates.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'talent-pool'}
+            onClick={() => setActiveTab('talent-pool')}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'talent-pool'
+                ? 'bg-teal-600 text-white'
+                : 'bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            Talent Pool
+          </button>
+        </div>
+
+        {activeTab === 'talent-pool' ? (
+          <TalentPoolPanel jobId={jobId} onImportSuccess={loadData} />
+        ) : (
+          <>
         {/* Funnel Pipeline Stats */}
         <PipelineStats
           stages={activeStages}
@@ -402,6 +438,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ jobId, onBack }) => {
               ) : null}
             </DragOverlay>
           </DndContext>
+        )}
+          </>
         )}
 
         {/* Candidate Detail Modal */}
