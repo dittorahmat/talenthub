@@ -90,6 +90,7 @@ db.exec(`
     source TEXT DEFAULT 'JobStreet',
     status TEXT NOT NULL DEFAULT 'Applied',
     job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    source_applicant_id INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     screening_status TEXT DEFAULT 'pending',
@@ -288,6 +289,14 @@ if (jobColumns.length > 0) {
   }
   if (!names.has('daily_public_screening_cap')) {
     db.exec('ALTER TABLE jobs ADD COLUMN daily_public_screening_cap INTEGER DEFAULT 20;')
+  }
+}
+
+const applicantColumns = db.prepare('PRAGMA table_info(applicants)').all() as Array<{ name: string }>
+if (applicantColumns.length > 0) {
+  const names = new Set(applicantColumns.map((col) => col.name))
+  if (!names.has('source_applicant_id')) {
+    db.exec('ALTER TABLE applicants ADD COLUMN source_applicant_id INTEGER;')
   }
 }
 

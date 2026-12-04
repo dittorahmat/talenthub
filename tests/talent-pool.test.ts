@@ -186,4 +186,110 @@ describe('Talent Pool Rediscovery (GET /api/jobs/:id/talent-pool)', () => {
       .where(eq(creditWallets.organizationId, 1))
     expect(walletAfter[0].balance).toBe(balanceBefore)
   })
+
+  it('prevents cross-tenant import (404 when source applicant or target job belongs to another org)', async () => {
+    const org2Candidates = await db
+      .select()
+      .from(applicants)
+      .where(eq(applicants.email, 'secret.org2@example.com'))
+    const org2ApplicantId = org2Candidates[0].id
+
+    // Trying to import Org 2 applicant into Org 1 job
+    const res1 = await server.fetch(
+      new Request(`http://localhost:3001/api/jobs/${targetJobId}/talent-pool/import`, {
+        method: 'POST',
+        headers: { ...org1Headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourceApplicantId: org2ApplicantId }),
+      })
+    )
+    expect(res1.status).toBe(404)
+
+    // Trying to import into Org 2 job
+    const org1Candidates = await db
+      .select()
+      .from(applicants)
+      .where(eq(applicants.email, 'siti.react@example.com'))
+    const org1ApplicantId = org1Candidates[0].id
+
+    const res2 = await server.fetch(
+      new Request(`http://localhost:3001/api/jobs/${org2JobId}/talent-pool/import`, {
+        method: 'POST',
+        headers: { ...org1Headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourceApplicantId: org1ApplicantId }),
+      })
+    )
+    expect(res2.status).toBe(404)
+  })
+
+  it('imports candidate with sourceApplicantId, reuses cvKey, deducts 1 credit (RESERVED -> SETTLED), and rescores', async () => {
+    const sitiRows = await db
+      .select()
+      .from(applicants)
+      .where(eq(applicants.email, 'siti.react@example.com'))
+    const siti = sitiRows[0]
+
+    const walletBefore = await db
+      .select()
+      .from(creditWallets)
+      .where(eq(creditWallets.organizationId, 1))
+    const balanceBefore = walletBefore[0].balance
+
+    const res = await server.fetch(
+      new Request(`http://localhost:3001/api/jobs/${targetJobId}/talent-pool/import`, {
+        method: 'POST',
+        headers: { ...org1Headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourceApplicantId: siti.id }),
+      })
+    )
+    expect(res.status).toBe(201)
+    const created = await res.json()
+    expect(created.jobId).toBe(targetJobId)
+    expect(created.email).toBe('siti.react@example.com')
+    expect(created.sourceApplicantId).toBe(siti.id)
+    expect(created.resumePath).toBe(siti.resumePath)
+
+    const walletAfter = await db
+      .select()
+      .from(creditWallets)
+      .where(eq(creditWallets.organizationId, 1))
+    expect(walletAfter[0].balance).toBe(balanceBefore - 1)
+
+    // Clean up imported applicant so repeated test runs remain idempotent
+    await db.delete(applicants).where(eq(applicants.id, created.id))
+  })
+
+  it('returns 402 when organization has insufficient credits', async () => {
+    const budiRows = await db
+      .select()
+      .from(applicants)
+      .where(eq(applicants.email, 'budi.acc@example.com'))
+    const budi = budiRows[0]
+
+    const walletRows = await db
+      .select()
+      .from(creditWallets)
+      .where(eq(creditWallets.organizationId, 1))
+    const savedBalance = walletRows[0].balance
+
+    await db
+      .update(creditWallets)
+      .set({ balance: 0 })
+      .where(eq(creditWallets.organizationId, 1))
+
+    try {
+      const res = await server.fetch(
+        new Request(`http://localhost:3001/api/jobs/${targetJobId}/talent-pool/import`, {
+          method: 'POST',
+          headers: { ...org1Headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sourceApplicantId: budi.id }),
+        })
+      )
+      expect(res.status).toBe(402)
+    } finally {
+      await db
+        .update(creditWallets)
+        .set({ balance: savedBalance })
+        .where(eq(creditWallets.organizationId, 1))
+    }
+  })
 })

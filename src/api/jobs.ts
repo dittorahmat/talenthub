@@ -5,6 +5,8 @@ import { eq, and } from 'drizzle-orm'
 import { OrgEnv, requireTenant } from '../middleware/orgContext'
 import { BatchQueueService } from '../services/batchQueueService'
 import { parsePipelineStages } from '../utils/pipelineStages'
+import { reserveCredit, commitCredit, refundCredit } from '../services/walletService'
+import { evaluateResume } from '../services/aiScreeningService'
 
 export const jobsRouter = new Hono<OrgEnv>()
 
@@ -330,6 +332,124 @@ jobsRouter.get('/:id/talent-pool', async (c) => {
     return c.json(sorted)
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Internal server error'
+    return c.json({ error: message }, 500)
+  }
+})
+
+jobsRouter.post('/:id/talent-pool/import', async (c) => {
+  try {
+    const { orgId } = requireTenant(c)
+    const id = parseInt(c.req.param('id'))
+    if (isNaN(id)) return c.notFound()
+
+    const body = await c.req.json().catch(() => ({}))
+    const sourceApplicantId = Number(body?.sourceApplicantId)
+    if (!Number.isInteger(sourceApplicantId) || sourceApplicantId <= 0) {
+      return c.json({ error: 'sourceApplicantId wajib diisi' }, 400)
+    }
+
+    const targetJobRows = await db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.id, id), eq(jobs.organizationId, orgId)))
+    const targetJob = targetJobRows[0]
+    if (!targetJob) return c.notFound()
+
+    const sourceRows = await db
+      .select()
+      .from(applicants)
+      .where(and(eq(applicants.id, sourceApplicantId), eq(applicants.organizationId, orgId)))
+    const sourceApplicant = sourceRows[0]
+    if (!sourceApplicant) return c.notFound()
+
+    try {
+      await reserveCredit(orgId, 1, `Impor & Skor Ulang Talent Pool: ${sourceApplicant.name} -> ${targetJob.title}`)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Saldo kredit tidak mencukupi'
+      return c.json({ error: msg }, 402)
+    }
+
+    const now = new Date().toISOString()
+    const insertedRows = await db
+      .insert(applicants)
+      .values({
+        organizationId: orgId,
+        jobId: targetJob.id,
+        sourceApplicantId: sourceApplicant.id,
+        name: sourceApplicant.name,
+        email: sourceApplicant.email,
+        phone: sourceApplicant.phone,
+        resumeUrl: sourceApplicant.resumeUrl,
+        resumePath: sourceApplicant.resumePath,
+        resumeFilename: sourceApplicant.resumeFilename,
+        resumeKeywords: sourceApplicant.resumeKeywords,
+        source: 'Talent Pool',
+        status: 'Applied',
+        screeningStatus: 'processing',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+
+    const createdApplicant = insertedRows[0]
+
+    try {
+      const syntheticText = [
+        sourceApplicant.name,
+        sourceApplicant.resumeKeywords ?? '',
+        sourceApplicant.screeningMatched ?? '',
+        sourceApplicant.screeningSummary ?? '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+      const resumeBuffer = Buffer.from(syntheticText || sourceApplicant.name, 'utf-8')
+
+      const evaluation = await evaluateResume({
+        resumeBuffer,
+        jobTitle: targetJob.title,
+        applicantName: sourceApplicant.name,
+      })
+
+      const matchedStr = evaluation.matchedSkills.join(', ') || null
+      const missingStr = evaluation.missingSkills.join(', ') || null
+      const completionTime = new Date().toISOString()
+
+      const updatedRows = await db
+        .update(applicants)
+        .set({
+          resumeKeywords: matchedStr ?? sourceApplicant.resumeKeywords,
+          screeningStatus: 'ready',
+          screeningSummary: evaluation.summary,
+          screeningScore: evaluation.score,
+          screeningBand: evaluation.band,
+          screeningVerdict: evaluation.verdict,
+          screeningMatched: matchedStr,
+          screeningMissing: missingStr,
+          screeningExpYears: evaluation.expYears,
+          updatedAt: completionTime,
+        })
+        .where(and(eq(applicants.id, createdApplicant.id), eq(applicants.organizationId, orgId)))
+        .returning()
+
+      await commitCredit(
+        orgId,
+        `talent-pool-import-${createdApplicant.id}`,
+        `Settled Talent Pool import: ${sourceApplicant.name} -> ${targetJob.title}`
+      )
+
+      return c.json(updatedRows[0] ?? createdApplicant, 201)
+    } catch (scoringErr: unknown) {
+      await refundCredit(
+        orgId,
+        1,
+        'REFUND',
+        `Refund gagal skor ulang Talent Pool: ${sourceApplicant.name}`
+      )
+      const msg = scoringErr instanceof Error ? scoringErr.message : 'Gagal melakukan skor ulang AI'
+      return c.json({ error: msg }, 500)
+    }
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to import candidate from talent pool'
     return c.json({ error: message }, 500)
   }
 })
