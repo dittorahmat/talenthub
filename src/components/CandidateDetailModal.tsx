@@ -70,6 +70,9 @@ export const CandidateDetailModal: React.FC<CandidateDetailModalProps> = ({
   const [showSummaryModal, setShowSummaryModal] = useState(false)
   const [copySuccess, setCopySuccess] = useState(false)
   const [outreachModalChannel, setOutreachModalChannel] = useState<'whatsapp' | 'email' | null>(null)
+  const [confirmingAnonymize, setConfirmingAnonymize] = useState(false)
+  const [anonymizing, setAnonymizing] = useState(false)
+  const [anonymizeError, setAnonymizeError] = useState<string | null>(null)
 
   const loadData = useCallback(() => {
     TalentHubClient.applicants.get(candidate.id)
@@ -894,6 +897,72 @@ export const CandidateDetailModal: React.FC<CandidateDetailModalProps> = ({
                 </span>
               )}
             </div>
+
+            {details?.anonymizedAt ? (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                Data pribadi (PII) kandidat telah dianonimkan pada{' '}
+                {new Date(details.anonymizedAt).toLocaleDateString('id-ID', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}
+                .
+              </div>
+            ) : details?.retentionExpired ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <p className="text-xs font-medium text-amber-800">
+                    Kandidat telah melewati masa retensi 12 bulan. Admin dapat menganonimkan data pribadi (PII).
+                  </p>
+                  {!confirmingAnonymize ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAnonymizeError(null)
+                        setConfirmingAnonymize(true)
+                      }}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 transition-colors"
+                    >
+                      Anonymize Data
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={anonymizing}
+                        onClick={async () => {
+                          setAnonymizing(true)
+                          setAnonymizeError(null)
+                          try {
+                            await TalentHubClient.retention.anonymizeApplicant(candidate.id)
+                            setConfirmingAnonymize(false)
+                            loadData()
+                          } catch (err) {
+                            setAnonymizeError(err instanceof Error ? err.message : 'Gagal menganonimkan data')
+                          } finally {
+                            setAnonymizing(false)
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
+                      >
+                        {anonymizing ? 'Memproses...' : 'Konfirmasi Anonymize'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={anonymizing}
+                        onClick={() => setConfirmingAnonymize(false)}
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 transition-colors"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {anonymizeError && (
+                  <p className="text-xs text-red-700 font-medium">{anonymizeError}</p>
+                )}
+              </div>
+            ) : null}
             {auditLogs.length === 0 ? (
               <p className="text-xs text-slate-400">
                 Belum ada riwayat akses atau pembagian data kandidat.

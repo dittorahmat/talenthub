@@ -10,6 +10,7 @@ export type AuditAction =
   | 'EXPORT_SUMMARY'
   | 'SHARE_LINK_CREATED'
   | 'SHARE_LINK_ACCESSED'
+  | 'ANONYMIZED'
 
 export interface RecordAuditLogInput {
   organizationId: number
