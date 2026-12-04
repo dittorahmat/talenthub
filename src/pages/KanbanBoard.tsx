@@ -325,7 +325,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ jobId, onBack }) => {
         </div>
 
         {activeTab === 'talent-pool' ? (
-          <TalentPoolPanel jobId={jobId} />
+          <TalentPoolPanel jobId={jobId} onImportSuccess={loadData} />
         ) : (
           <>
         {/* Funnel Pipeline Stats */}

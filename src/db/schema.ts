@@ -32,6 +32,7 @@ export const applicants = sqliteTable('applicants', {
   source: text('source').default('JobStreet'),
   status: text('status').notNull().default('Applied'),
   jobId: integer('job_id').notNull().references(() => jobs.id, { onDelete: 'cascade' }),
+  sourceApplicantId: integer('source_applicant_id'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
   screeningStatus: text('screening_status').default('pending'),
