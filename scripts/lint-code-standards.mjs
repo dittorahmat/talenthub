@@ -101,6 +101,20 @@ scanDirectory(join(process.cwd(), 'src/api'), (filePath) => {
       }
     }
   })
+
+  // 1d. Check for crypto.randomBytes without explicit 'node:crypto' import (Cloudflare Workers)
+  const hasNodeCryptoImport = /from\s+['"]node:crypto['"]/.test(content)
+  if (!hasNodeCryptoImport) {
+    fileLines.forEach((line, idx) => {
+      if (/\bcrypto\.randomBytes\(/.test(line)) {
+        VIOLATIONS.push({
+          file: filePath,
+          line: idx + 1,
+          reason: `Missing explicit "import crypto from 'node:crypto'" in ${relPath} for crypto.randomBytes().`
+        })
+      }
+    })
+  }
 })
 
 const superadminFile = join(process.cwd(), 'src/pages/SuperadminPortal.tsx')

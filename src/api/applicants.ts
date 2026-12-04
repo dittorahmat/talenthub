@@ -7,7 +7,7 @@ import { generateInterviewQuestions, formatWhatsAppSummary } from '../utils/summ
 import { deleteDocument, getDocument } from '../services/documentStorage'
 import { recordDataAccessAuditLog } from '../services/auditLog'
 import { createPendingAssessmentAttempt } from '../services/assessmentService'
-import crypto from 'crypto'
+import crypto from 'node:crypto'
 
 export const applicantsRouter = new Hono<OrgEnv>()
 
