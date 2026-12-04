@@ -605,6 +605,7 @@ jobsRouter.put('/:id/assessment', async (c) => {
 
     const validatedQuestions: Array<{
       prompt: string
+      type: 'multiple_choice' | 'short_essay'
       options: string[]
       correctOptionIndex: number
       weight: number
@@ -617,20 +618,27 @@ jobsRouter.put('/:id/assessment', async (c) => {
       if (!prompt) {
         return c.json({ error: `Pertanyaan ke-${i + 1} wajib memiliki teks soal` }, 400)
       }
-      const options = Array.isArray(q.options)
-        ? q.options.map((opt) => String(opt).trim()).filter((opt) => opt.length > 0)
-        : []
-      if (options.length < 2) {
-        return c.json({ error: `Pertanyaan ke-${i + 1} wajib memiliki minimal 2 pilihan jawaban` }, 400)
-      }
-      const correctOptionIndex = typeof q.correctOptionIndex === 'number' ? Math.round(q.correctOptionIndex) : 0
-      if (correctOptionIndex < 0 || correctOptionIndex >= options.length) {
-        return c.json({ error: `Kunci jawaban pertanyaan ke-${i + 1} tidak valid` }, 400)
+      const type: 'multiple_choice' | 'short_essay' =
+        (q as { type?: string })?.type === 'short_essay' ? 'short_essay' : 'multiple_choice'
+
+      let options: string[] = []
+      let correctOptionIndex = 0
+      if (type === 'multiple_choice') {
+        options = Array.isArray(q.options)
+          ? q.options.map((opt) => String(opt).trim()).filter((opt) => opt.length > 0)
+          : []
+        if (options.length < 2) {
+          return c.json({ error: `Pertanyaan ke-${i + 1} wajib memiliki minimal 2 pilihan jawaban` }, 400)
+        }
+        correctOptionIndex = typeof q.correctOptionIndex === 'number' ? Math.round(q.correctOptionIndex) : 0
+        if (correctOptionIndex < 0 || correctOptionIndex >= options.length) {
+          return c.json({ error: `Kunci jawaban pertanyaan ke-${i + 1} tidak valid` }, 400)
+        }
       }
       const weight = typeof q.weight === 'number' && Number.isFinite(q.weight) && q.weight > 0
         ? Math.round(q.weight)
         : 10
-      validatedQuestions.push({ prompt, options, correctOptionIndex, weight, sortOrder: i })
+      validatedQuestions.push({ prompt, type, options, correctOptionIndex, weight, sortOrder: i })
     }
 
     const now = new Date().toISOString()
@@ -682,7 +690,7 @@ jobsRouter.put('/:id/assessment', async (c) => {
           assessmentId: assessmentRow.id,
           organizationId: orgId,
           prompt: q.prompt,
-          type: 'multiple_choice',
+          type: q.type,
           optionsJson: JSON.stringify(q.options),
           correctOptionIndex: q.correctOptionIndex,
           weight: q.weight,

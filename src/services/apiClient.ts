@@ -688,7 +688,7 @@ export interface AssessmentQuestionItem {
   id?: number
   assessmentId?: number
   prompt: string
-  type: 'multiple_choice'
+  type: 'multiple_choice' | 'short_essay'
   options: string[]
   correctOptionIndex: number
   weight: number
@@ -707,6 +707,7 @@ export interface UpsertAssessmentInput {
   isActive: boolean
   questions: Array<{
     prompt: string
+    type: 'multiple_choice' | 'short_essay'
     options: string[]
     correctOptionIndex: number
     weight: number

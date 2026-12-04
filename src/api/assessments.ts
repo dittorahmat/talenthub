@@ -2,6 +2,8 @@ import { Hono } from 'hono'
 import { db } from '../db'
 import { assessments, assessmentQuestions, assessmentAttempts } from '../db/schema'
 import { eq, and, asc } from 'drizzle-orm'
+import { reserveCredit, commitCredit, refundCredit } from '../services/walletService'
+import { gradeEssayAnswers } from '../services/aiScreeningService'
 
 export const assessmentsRouter = new Hono()
 
@@ -121,7 +123,7 @@ assessmentsRouter.post('/public/:token/submit', async (c) => {
     return c.json({ error: 'Waktu pengerjaan asesmen telah habis' }, 409)
   }
 
-  const body = (await c.req.json().catch(() => ({}))) as { answers?: Record<string, number> }
+  const body = (await c.req.json().catch(() => ({}))) as { answers?: Record<string, number | string> }
   const answers = body.answers && typeof body.answers === 'object' ? body.answers : {}
 
   const questionRows = await db
@@ -134,8 +136,57 @@ assessmentsRouter.post('/public/:token/submit', async (c) => {
       ),
     )
 
+  const essayQuestions = questionRows.filter((q) => q.type === 'short_essay')
+  let essayScores: Record<number, number> = {}
+  let aiSummary: string | null = null
+
+  if (essayQuestions.length > 0) {
+    try {
+      await reserveCredit(
+        attempt.organizationId,
+        1,
+        `Reservasi kredit penilaian esai asesmen #${attempt.id}`,
+      )
+    } catch {
+      return c.json({ error: 'Saldo kredit organisasi tidak mencukupi untuk penilaian AI esai' }, 402)
+    }
+
+    try {
+      const essayInputs = essayQuestions.map((q) => {
+        const rawAnswer = answers[String(q.id)]
+        return {
+          questionId: q.id,
+          prompt: q.prompt,
+          answer: typeof rawAnswer === 'string' ? rawAnswer : '',
+          weight: q.weight || 0,
+        }
+      })
+      const gradingResult = await gradeEssayAnswers(essayInputs)
+      essayScores = gradingResult.scoresByQuestionId
+      aiSummary = gradingResult.summary
+
+      await commitCredit(
+        attempt.organizationId,
+        `assessment-${attempt.id}`,
+        `Penilaian esai asesmen #${attempt.id} selesai`,
+      )
+    } catch {
+      await refundCredit(
+        attempt.organizationId,
+        1,
+        'REFUND_PROCESSING_ERROR',
+        `Refund kredit: gagal menilai esai asesmen #${attempt.id}`,
+      )
+      return c.json({ error: 'Gagal melakukan penilaian AI pada jawaban esai' }, 500)
+    }
+  }
+
   const totalWeight = questionRows.reduce((sum, q) => sum + (q.weight || 0), 0)
   const earnedWeight = questionRows.reduce((sum, q) => {
+    if (q.type === 'short_essay') {
+      const essayScore = essayScores[q.id] ?? 0
+      return sum + (essayScore / 100) * (q.weight || 0)
+    }
     const selected = answers[String(q.id)]
     if (typeof selected === 'number' && selected === q.correctOptionIndex) {
       return sum + (q.weight || 0)
@@ -153,12 +204,14 @@ assessmentsRouter.post('/public/:token/submit', async (c) => {
       submittedAt,
       answersJson: JSON.stringify(answers),
       score,
+      aiSummary,
     })
     .where(eq(assessmentAttempts.id, attempt.id))
 
   return c.json({
     status: 'SUBMITTED',
     score,
+    aiSummary,
     submittedAt,
   })
 })
