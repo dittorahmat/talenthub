@@ -7,6 +7,7 @@ import { BatchQueueService } from '../services/batchQueueService'
 import { parsePipelineStages } from '../utils/pipelineStages'
 import { reserveCredit, commitCredit, refundCredit } from '../services/walletService'
 import { evaluateResume } from '../services/aiScreeningService'
+import { maybeAutoTriggerAssessment } from '../services/assessmentService'
 
 export const jobsRouter = new Hono<OrgEnv>()
 
@@ -449,6 +450,8 @@ jobsRouter.post('/:id/talent-pool/import', async (c) => {
         `talent-pool-import-${createdApplicant.id}`,
         `Settled Talent Pool import: ${sourceApplicant.name} -> ${targetJob.title}`
       )
+
+      await maybeAutoTriggerAssessment(orgId, targetJob.id, createdApplicant.id, evaluation.score)
 
       return c.json(updatedRows[0] ?? createdApplicant, 201)
     } catch (scoringErr: unknown) {
