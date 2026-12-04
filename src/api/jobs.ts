@@ -207,3 +207,129 @@ jobsRouter.get('/:id', async (c) => {
     return c.json({ error: err.message }, 500)
   }
 })
+
+function parseSkillList(raw: string | null | undefined): string[] {
+  if (!raw) return []
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (Array.isArray(parsed)) {
+        return parsed.map((item) => String(item).trim()).filter(Boolean)
+      }
+    } catch {
+      // Fallback to comma-separated parsing
+    }
+  }
+  return trimmed.split(',').map((s) => s.trim()).filter(Boolean)
+}
+
+jobsRouter.get('/:id/talent-pool', async (c) => {
+  try {
+    const { orgId } = requireTenant(c)
+    const id = parseInt(c.req.param('id'))
+    if (isNaN(id)) return c.notFound()
+
+    const targetJobRows = await db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.id, id), eq(jobs.organizationId, orgId)))
+    const targetJob = targetJobRows[0]
+    if (!targetJob) return c.notFound()
+
+    const orgJobs = await db
+      .select()
+      .from(jobs)
+      .where(eq(jobs.organizationId, orgId))
+    const jobTitleById = new Map<number, string>(orgJobs.map((j) => [j.id, j.title]))
+
+    const orgApplicants = await db
+      .select()
+      .from(applicants)
+      .where(eq(applicants.organizationId, orgId))
+
+    const existingEmails = new Set(
+      orgApplicants
+        .filter((a) => a.jobId === id)
+        .map((a) => a.email.trim().toLowerCase())
+    )
+
+    const targetTokens = targetJob.title
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 2)
+
+    const bestByEmail = new Map<string, {
+      id: number
+      name: string
+      email: string
+      previousJobId: number
+      previousJobTitle: string
+      matchedSkills: string[]
+      relevanceScore: number
+      screeningScore: number | null
+      screeningBand: string | null
+    }>()
+
+    for (const candidate of orgApplicants) {
+      if (candidate.jobId === id) continue
+      const normalizedEmail = candidate.email.trim().toLowerCase()
+      if (existingEmails.has(normalizedEmail)) continue
+
+      const previousJobTitle = jobTitleById.get(candidate.jobId) ?? 'Previous Role'
+      const skills = Array.from(
+        new Set([
+          ...parseSkillList(candidate.screeningMatched),
+          ...parseSkillList(candidate.resumeKeywords),
+        ])
+      )
+
+      const searchableText = [
+        ...skills,
+        previousJobTitle,
+        candidate.screeningSummary ?? '',
+      ]
+        .join(' ')
+        .toLowerCase()
+
+      const matchedTokens = targetTokens.filter((token) => searchableText.includes(token))
+      const tokenScore = targetTokens.length > 0
+        ? Math.round((matchedTokens.length / targetTokens.length) * 75)
+        : 0
+      const screeningBonus = candidate.screeningScore != null
+        ? Math.round(candidate.screeningScore * 0.25)
+        : 0
+      const relevanceScore = Math.min(100, tokenScore + screeningBonus)
+
+      const matchedSkills = skills.filter((skill) =>
+        targetTokens.some((token) => skill.toLowerCase().includes(token))
+      )
+      const displaySkills = matchedSkills.length > 0 ? matchedSkills : skills.slice(0, 5)
+
+      const existing = bestByEmail.get(normalizedEmail)
+      if (!existing || relevanceScore > existing.relevanceScore) {
+        bestByEmail.set(normalizedEmail, {
+          id: candidate.id,
+          name: candidate.name,
+          email: candidate.email,
+          previousJobId: candidate.jobId,
+          previousJobTitle,
+          matchedSkills: displaySkills,
+          relevanceScore,
+          screeningScore: candidate.screeningScore ?? null,
+          screeningBand: candidate.screeningBand ?? null,
+        })
+      }
+    }
+
+    const sorted = Array.from(bestByEmail.values()).sort((a, b) => {
+      if (b.relevanceScore !== a.relevanceScore) return b.relevanceScore - a.relevanceScore
+      return (b.screeningScore ?? 0) - (a.screeningScore ?? 0)
+    })
+
+    return c.json(sorted)
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Internal server error'
+    return c.json({ error: message }, 500)
+  }
+})
