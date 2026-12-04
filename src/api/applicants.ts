@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { db } from '../db'
-import { jobs, applicants, notes, activities, candidateShareTokens, candidateScorecards, candidateNotes, dataAccessAuditLogs } from '../db/schema'
-import { eq, desc, and, lt } from 'drizzle-orm'
+import { jobs, applicants, notes, activities, candidateShareTokens, candidateScorecards, candidateNotes, dataAccessAuditLogs, assessments, assessmentAttempts } from '../db/schema'
+import { eq, desc, and, lt, inArray } from 'drizzle-orm'
 import { OrgEnv, requireTenant } from '../middleware/orgContext'
 import { generateInterviewQuestions, formatWhatsAppSummary } from '../utils/summaryExport'
 import { deleteDocument, getDocument } from '../services/documentStorage'
@@ -884,3 +884,71 @@ applicantsRouter.post('/:id/team-notes', async (c) => {
 })
 
 
+
+applicantsRouter.post('/:id/assessment-attempt', async (c) => {
+  const { orgId, user } = requireTenant(c)
+  if (user.role === 'viewer') {
+    return c.json({ error: 'Akses ditolak: akun viewer tidak dapat mengirim link asesmen' }, 403)
+  }
+
+  const id = Number(c.req.param('id'))
+  if (isNaN(id)) return c.notFound()
+
+  const applicantRows = await db
+    .select()
+    .from(applicants)
+    .where(and(eq(applicants.id, id), eq(applicants.organizationId, orgId)))
+
+  const applicant = applicantRows[0]
+  if (!applicant) return c.notFound()
+
+  const assessmentRows = await db
+    .select()
+    .from(assessments)
+    .where(
+      and(
+        eq(assessments.jobId, applicant.jobId),
+        eq(assessments.organizationId, orgId),
+        eq(assessments.isActive, 1),
+      ),
+    )
+
+  const assessment = assessmentRows[0]
+  if (!assessment) {
+    return c.json({ error: 'Belum ada paket asesmen aktif untuk lowongan ini' }, 404)
+  }
+
+  const existingRows = await db
+    .select()
+    .from(assessmentAttempts)
+    .where(
+      and(
+        eq(assessmentAttempts.applicantId, id),
+        eq(assessmentAttempts.assessmentId, assessment.id),
+        eq(assessmentAttempts.organizationId, orgId),
+        inArray(assessmentAttempts.status, ['PENDING', 'IN_PROGRESS']),
+      ),
+    )
+    .orderBy(desc(assessmentAttempts.id))
+
+  if (existingRows[0]) {
+    return c.json(existingRows[0], 200)
+  }
+
+  const token = crypto.randomBytes(16).toString('hex')
+  const now = new Date().toISOString()
+
+  const inserted = await db
+    .insert(assessmentAttempts)
+    .values({
+      organizationId: orgId,
+      assessmentId: assessment.id,
+      applicantId: id,
+      token,
+      status: 'PENDING',
+      createdAt: now,
+    })
+    .returning()
+
+  return c.json(inserted[0], 201)
+})

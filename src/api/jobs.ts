@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { db } from '../db'
-import { jobs, applicants, assessments, assessmentQuestions } from '../db/schema'
+import { jobs, applicants, assessments, assessmentQuestions, assessmentAttempts } from '../db/schema'
 import { eq, and, isNull, asc } from 'drizzle-orm'
 import { OrgEnv, requireTenant } from '../middleware/orgContext'
 import { BatchQueueService } from '../services/batchQueueService'
@@ -163,7 +163,19 @@ jobsRouter.get('/:id', async (c) => {
     const job = await db.select().from(jobs).where(and(eq(jobs.id, id), eq(jobs.organizationId, orgId))).get()
     if (!job) return c.notFound()
 
-    const jobApplicants = await db.select().from(applicants).where(and(eq(applicants.jobId, id), eq(applicants.organizationId, orgId))).all()
+    const jobApplicants = await db.select().from(applicants).where(and(eq(applicants.jobId, id), eq(applicants.organizationId, orgId)))
+
+    const submittedAttempts = await db
+      .select()
+      .from(assessmentAttempts)
+      .where(and(eq(assessmentAttempts.organizationId, orgId), eq(assessmentAttempts.status, 'SUBMITTED')))
+
+    const assessmentScoreByApplicant = new Map<number, number>()
+    for (const att of submittedAttempts) {
+      if (typeof att.score === 'number') {
+        assessmentScoreByApplicant.set(att.applicantId, att.score)
+      }
+    }
 
     const mappedApplicants = jobApplicants.map(a => {
       const ap = a as any
@@ -179,6 +191,7 @@ jobsRouter.get('/:id', async (c) => {
         resume_filename: a.resumeFilename,
         resume_keywords: a.resumeKeywords,
         created_at: a.createdAt,
+        assessment_score: assessmentScoreByApplicant.get(a.id) ?? null,
         screening_status: ap.screeningStatus ?? 'pending',
         screening_summary: ap.screeningSummary ?? null,
         screening_score: ap.screeningScore ?? null,

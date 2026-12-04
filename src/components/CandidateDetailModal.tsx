@@ -12,6 +12,7 @@ import { FileIcon, NoteIcon, ClockIcon, WhatsAppIcon } from './Icons'
 import { Candidate1PageSummaryModal } from './Candidate1PageSummaryModal'
 import { OutreachTemplateModal } from './OutreachTemplateModal'
 import { CandidateScorecardTab } from './CandidateScorecardTab'
+import { orgFetch } from '../context/OrgContext'
 import { formatWhatsAppSummary, generateInterviewQuestions } from '../utils/summaryExport'
 import { buildWhatsAppUrl, buildEmailMailtoUrl } from '../utils/outreach'
 
@@ -70,6 +71,10 @@ export const CandidateDetailModal: React.FC<CandidateDetailModalProps> = ({
   const [showSummaryModal, setShowSummaryModal] = useState(false)
   const [copySuccess, setCopySuccess] = useState(false)
   const [outreachModalChannel, setOutreachModalChannel] = useState<'whatsapp' | 'email' | null>(null)
+  const [assessmentLink, setAssessmentLink] = useState<string | null>(null)
+  const [assessmentLoading, setAssessmentLoading] = useState(false)
+  const [assessmentError, setAssessmentError] = useState<string | null>(null)
+  const [assessmentCopied, setAssessmentCopied] = useState(false)
   const [confirmingAnonymize, setConfirmingAnonymize] = useState(false)
   const [anonymizing, setAnonymizing] = useState(false)
   const [anonymizeError, setAnonymizeError] = useState<string | null>(null)
@@ -158,6 +163,34 @@ export const CandidateDetailModal: React.FC<CandidateDetailModalProps> = ({
 
   const handleEmail = () => {
     setOutreachModalChannel('email')
+  }
+
+  const handleGenerateAssessmentLink = async () => {
+    setAssessmentLoading(true)
+    setAssessmentError(null)
+    setAssessmentCopied(false)
+    try {
+      const res = await orgFetch(`/api/applicants/${candidate.id}/assessment-attempt`, {
+        method: 'POST',
+      })
+      const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string }
+      if (!res.ok || !data.token) {
+        throw new Error(data.error || 'Gagal membuat link asesmen.')
+      }
+      const link = `${window.location.origin}/#/assessment/${data.token}`
+      setAssessmentLink(link)
+    } catch (err: unknown) {
+      setAssessmentError(err instanceof Error ? err.message : 'Gagal membuat link asesmen.')
+    } finally {
+      setAssessmentLoading(false)
+    }
+  }
+
+  const handleCopyAssessmentLink = async () => {
+    if (!assessmentLink) return
+    await navigator.clipboard.writeText(assessmentLink)
+    setAssessmentCopied(true)
+    setTimeout(() => setAssessmentCopied(false), 2000)
   }
 
   const handleResumeUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -836,6 +869,85 @@ export const CandidateDetailModal: React.FC<CandidateDetailModalProps> = ({
                 ))
               )}
             </div>
+          </div>
+
+          {/* Asesmen Kandidat (Issue #3) */}
+          <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-white">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-semibold text-slate-900">Asesmen Kandidat</h4>
+                <p className="text-xs text-slate-500">
+                  Buat link asesmen unik untuk dikirimkan ke kandidat secara manual.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {typeof candidate.assessment_score === 'number' && (
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-teal-50 text-teal-700 border border-teal-200">
+                    Skor Asesmen: {candidate.assessment_score}/100
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleGenerateAssessmentLink}
+                  disabled={assessmentLoading}
+                  className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  {assessmentLoading ? 'Membuat...' : assessmentLink ? 'Perbarui Link' : 'Buat Link Asesmen'}
+                </button>
+              </div>
+            </div>
+
+            {assessmentError && (
+              <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                {assessmentError}
+              </p>
+            )}
+
+            {assessmentLink && (
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={assessmentLink}
+                    className="flex-1 px-3 py-1.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyAssessmentLink}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    {assessmentCopied ? 'Tersalin' : 'Salin'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={buildWhatsAppUrl({
+                      phone: candidate.phone,
+                      candidateName: candidate.name,
+                      jobTitle: 'Posisi ini',
+                      customMessage: `Halo ${candidate.name}, silakan kerjakan asesmen melalui tautan berikut: ${assessmentLink}`,
+                    })}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold"
+                  >
+                    Kirim via WhatsApp
+                  </a>
+                  <a
+                    href={buildEmailMailtoUrl({
+                      email: candidate.email,
+                      candidateName: candidate.name,
+                      jobTitle: 'Posisi ini',
+                      customBody: `Halo ${candidate.name},\n\nSilakan kerjakan asesmen melalui tautan berikut:\n${assessmentLink}\n\nTerima kasih.`,
+                    })}
+                    className="inline-flex items-center px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold"
+                  >
+                    Kirim via Email
+                  </a>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Collaborative Scorecards & Team Activity Notes (Ticket 02) */}

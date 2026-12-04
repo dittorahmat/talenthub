@@ -298,5 +298,20 @@ export const assessmentQuestions = sqliteTable('assessment_questions', {
   createdAt: text('created_at').notNull(),
 })
 
+export const assessmentAttempts = sqliteTable('assessment_attempts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  organizationId: integer('organization_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  assessmentId: integer('assessment_id').notNull().references(() => assessments.id, { onDelete: 'cascade' }),
+  applicantId: integer('applicant_id').notNull().references(() => applicants.id, { onDelete: 'cascade' }),
+  token: text('token').notNull().unique(),
+  status: text('status', { enum: ['PENDING', 'IN_PROGRESS', 'SUBMITTED', 'EXPIRED'] }).notNull().default('PENDING'),
+  startedAt: text('started_at'),
+  expiresAt: text('expires_at'),
+  submittedAt: text('submitted_at'),
+  answersJson: text('answers_json'),
+  score: integer('score'),
+  createdAt: text('created_at').notNull(),
+})
+
 
 

@@ -4,6 +4,7 @@ import { KanbanBoard } from './pages/KanbanBoard'
 import { LandingPage } from './pages/LandingPage'
 import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
+import PublicAssessmentPage from './pages/PublicAssessmentPage'
 import { SuperadminPortal } from './pages/SuperadminPortal'
 import { PublicCareerPage } from './pages/PublicCareerPage'
 import { AppNavbar } from './components/AppNavbar'
@@ -27,6 +28,7 @@ export interface ParsedRoute {
   raw: string
   path: string
   jobId: number | null
+  assessmentToken: string | null
 }
 
 export function parseRoute(hash: string): ParsedRoute {
@@ -47,10 +49,21 @@ export function parseRoute(hash: string): ParsedRoute {
     jobId = parseInt(jobPathMatch[1], 10)
   }
 
+  let assessmentToken: string | null = null
+  const assessmentPathMatch = pathPart.match(/^#\/assessment\/([^/?]+)$/)
+  if (assessmentPathMatch) {
+    assessmentToken = decodeURIComponent(assessmentPathMatch[1])
+  } else if (pathPart === '#/assessment' && queryPart) {
+    const params = new URLSearchParams(queryPart)
+    const tokenParam = params.get('token')
+    if (tokenParam) assessmentToken = tokenParam
+  }
+
   return {
     raw,
     path: pathPart,
     jobId,
+    assessmentToken,
   }
 }
 
@@ -120,6 +133,10 @@ export default function App() {
   }
 
   const currentRoute = currentParsedRoute.path
+
+  if (currentParsedRoute.assessmentToken) {
+    return <PublicAssessmentPage token={currentParsedRoute.assessmentToken} />
+  }
 
   // Route Dispatcher
   if (currentRoute === '#/login') {
