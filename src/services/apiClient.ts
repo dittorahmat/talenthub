@@ -85,6 +85,8 @@ export interface ApplicantDetail extends Candidate {
   activities: ActivityItem[]
   interview_questions?: string[]
   consentGivenAt?: string | null
+  anonymizedAt?: string | null
+  retentionExpired?: boolean
 }
 
 export interface DataAccessAuditLog {
@@ -638,6 +640,20 @@ export const TalentHubClient = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content }),
+      })
+    },
+  },
+
+  retention: {
+    getAlerts: (): Promise<{
+      count: number
+      applicants: Array<{ id: number; name: string; jobId: number; createdAt: string; consentGivenAt: string | null }>
+    }> => {
+      return request('/api/applicants/retention-alerts')
+    },
+    anonymizeApplicant: (applicantId: number): Promise<ApplicantDetail> => {
+      return request<ApplicantDetail>(`/api/applicants/${applicantId}/anonymize`, {
+        method: 'POST',
       })
     },
   },

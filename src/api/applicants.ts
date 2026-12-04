@@ -10,6 +10,41 @@ import crypto from 'crypto'
 
 export const applicantsRouter = new Hono<OrgEnv>()
 
+const RETENTION_MONTHS_MS = 365 * 24 * 60 * 60 * 1000
+
+function isRetentionExpired(
+  applicant: { consentGivenAt?: string | null; createdAt: string; anonymizedAt?: string | null },
+  nowMs = Date.now(),
+): boolean {
+  if (applicant.anonymizedAt) return false
+  const anchor = applicant.consentGivenAt || applicant.createdAt
+  const anchorMs = new Date(anchor).getTime()
+  if (Number.isNaN(anchorMs)) return false
+  return nowMs - anchorMs >= RETENTION_MONTHS_MS
+}
+
+applicantsRouter.get('/retention-alerts', async (c) => {
+  const { orgId, user } = requireTenant(c)
+  if (user.role !== 'admin' && user.role !== 'superadmin') {
+    return c.json({ count: 0, applicants: [] })
+  }
+  const rows = await db
+    .select()
+    .from(applicants)
+    .where(eq(applicants.organizationId, orgId))
+  const nowMs = Date.now()
+  const expired = rows
+    .filter((row) => isRetentionExpired(row, nowMs))
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      jobId: row.jobId,
+      createdAt: row.createdAt,
+      consentGivenAt: row.consentGivenAt ?? null,
+    }))
+  return c.json({ count: expired.length, applicants: expired })
+})
+
 function safeDownloadFilename(filename: string): string {
   return filename.replace(/[^a-zA-Z0-9._-]/g, '_') || 'document'
 }
@@ -389,6 +424,8 @@ applicantsRouter.get('/:id', async (c) => {
       resume_keywords: applicant.resumeKeywords,
       created_at: applicant.createdAt,
       consentGivenAt: applicant.consentGivenAt ?? null,
+      anonymizedAt: applicant.anonymizedAt ?? null,
+      retentionExpired: isRetentionExpired(applicant),
       screening_status: a.screeningStatus ?? 'pending',
       screening_summary: a.screeningSummary ?? null,
       screening_score: a.screeningScore ?? null,
@@ -731,6 +768,64 @@ applicantsRouter.post('/:id/scorecards', async (c) => {
   return c.json(inserted[0], 201)
 })
 
+applicantsRouter.post('/:id/anonymize', async (c) => {
+  const { orgId, user } = requireTenant(c)
+  if (user.role !== 'admin' && user.role !== 'superadmin') {
+    return c.json({ error: 'Hanya admin atau owner yang dapat menganonimkan data kandidat' }, 403)
+  }
+
+  const id = parseInt(c.req.param('id'))
+  if (isNaN(id)) return c.notFound()
+
+  const existing = await db
+    .select()
+    .from(applicants)
+    .where(and(eq(applicants.id, id), eq(applicants.organizationId, orgId)))
+  const applicant = existing[0]
+  if (!applicant) return c.notFound()
+
+  if (applicant.resumePath) {
+    await deleteDocument(applicant.resumePath)
+  }
+
+  const now = new Date().toISOString()
+  const [updated] = await db
+    .update(applicants)
+    .set({
+      name: `Kandidat Anonim #${id}`,
+      email: `anonymized-${id}@redacted.local`,
+      phone: null,
+      resumeUrl: null,
+      resumePath: null,
+      resumeFilename: null,
+      anonymizedAt: now,
+      updatedAt: now,
+    })
+    .where(and(eq(applicants.id, id), eq(applicants.organizationId, orgId)))
+    .returning()
+
+  await recordDataAccessAuditLog({
+    organizationId: orgId,
+    applicantId: id,
+    actorType: 'USER',
+    actorId: user.id,
+    action: 'ANONYMIZED',
+    metadata: JSON.stringify({ anonymizedAt: now }),
+  })
+
+  await db.insert(activities).values({
+    organizationId: orgId,
+    applicantId: id,
+    type: 'privacy',
+    description: 'Data pribadi (PII) kandidat dianonimkan sesuai kebijakan retensi UU PDP',
+    user: user.name || user.email || 'Admin',
+    timestamp: now,
+  })
+
+  return c.json(updated)
+})
+
+
 applicantsRouter.get('/:id/team-notes', async (c) => {
   const { orgId, user } = requireTenant(c)
   const id = parseInt(c.req.param('id'))
@@ -787,4 +882,62 @@ applicantsRouter.post('/:id/team-notes', async (c) => {
 
   return c.json(inserted[0], 201)
 })
+
+applicantsRouter.post('/:id/anonymize', async (c) => {
+  const { orgId, user } = requireTenant(c)
+  if (user.role !== 'admin' && user.role !== 'superadmin') {
+    return c.json({ error: 'Hanya admin atau owner yang dapat menganonimkan data kandidat' }, 403)
+  }
+
+  const id = parseInt(c.req.param('id'))
+  if (isNaN(id)) return c.notFound()
+
+  const existing = await db
+    .select()
+    .from(applicants)
+    .where(and(eq(applicants.id, id), eq(applicants.organizationId, orgId)))
+  const applicant = existing[0]
+  if (!applicant) return c.notFound()
+
+  if (applicant.resumePath) {
+    await deleteDocument(applicant.resumePath)
+  }
+
+  const now = new Date().toISOString()
+  const [updated] = await db
+    .update(applicants)
+    .set({
+      name: `Kandidat Anonim #${id}`,
+      email: `anonymized-${id}@redacted.local`,
+      phone: null,
+      resumeUrl: null,
+      resumePath: null,
+      resumeFilename: null,
+      anonymizedAt: now,
+      updatedAt: now,
+    })
+    .where(and(eq(applicants.id, id), eq(applicants.organizationId, orgId)))
+    .returning()
+
+  await recordDataAccessAuditLog({
+    organizationId: orgId,
+    applicantId: id,
+    actorType: 'USER',
+    actorId: user.id,
+    action: 'ANONYMIZED',
+    metadata: JSON.stringify({ anonymizedAt: now }),
+  })
+
+  await db.insert(activities).values({
+    organizationId: orgId,
+    applicantId: id,
+    type: 'privacy',
+    description: 'Data pribadi (PII) kandidat dianonimkan sesuai kebijakan retensi UU PDP',
+    user: user.name || user.email || 'Admin',
+    timestamp: now,
+  })
+
+  return c.json(updated)
+})
+
 

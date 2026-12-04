@@ -44,6 +44,7 @@ export const applicants = sqliteTable('applicants', {
   screeningMissing: text('screening_missing'),
   screeningExpYears: integer('screening_exp_years'),
   consentGivenAt: text('consent_given_at'),
+  anonymizedAt: text('anonymized_at'),
 })
 
 export const notes = sqliteTable('notes', {

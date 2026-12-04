@@ -101,12 +101,19 @@ db.exec(`
     screening_matched TEXT,
     screening_missing TEXT,
     screening_exp_years INTEGER,
-    consent_given_at TEXT
+    consent_given_at TEXT,
+    anonymized_at TEXT
   );
 `)
 
 try {
   db.exec(`ALTER TABLE applicants ADD COLUMN consent_given_at TEXT;`)
+} catch {
+  // Column already exists
+}
+
+try {
+  db.exec(`ALTER TABLE applicants ADD COLUMN anonymized_at TEXT;`)
 } catch {
   // Column already exists
 }
