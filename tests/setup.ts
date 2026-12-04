@@ -347,4 +347,12 @@ if (applicantColumns.length > 0) {
   }
 }
 
+const attemptColumns = db.prepare('PRAGMA table_info(assessment_attempts)').all() as Array<{ name: string }>
+if (attemptColumns.length > 0) {
+  const names = new Set(attemptColumns.map((col) => col.name))
+  if (!names.has('ai_summary')) {
+    db.exec('ALTER TABLE assessment_attempts ADD COLUMN ai_summary TEXT;')
+  }
+}
+
 db.close()

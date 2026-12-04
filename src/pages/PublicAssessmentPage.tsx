@@ -35,7 +35,7 @@ export default function PublicAssessmentPage({ token }: { token: string }) {
   const [data, setData] = useState<PublicAssessmentPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [answers, setAnswers] = useState<Record<string, number>>({})
+  const [answers, setAnswers] = useState<Record<string, number | string>>({})
   const [submitting, setSubmitting] = useState(false)
   const [remainingMs, setRemainingMs] = useState<number>(0)
 
@@ -199,31 +199,43 @@ export default function PublicAssessmentPage({ token }: { token: string }) {
                   </h3>
                   <span className="shrink-0 text-xs font-medium text-slate-500">Bobot {q.weight}</span>
                 </div>
-                <div className="space-y-2">
-                  {q.options.map((opt, optIdx) => {
-                    const checked = answers[String(q.id)] === optIdx
-                    return (
-                      <label
-                        key={optIdx}
-                        className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
-                          checked
-                            ? 'border-teal-600 bg-teal-50/50 text-slate-900'
-                            : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name={`question-${q.id}`}
-                          value={optIdx}
-                          checked={checked}
-                          onChange={() => setAnswers((prev) => ({ ...prev, [String(q.id)]: optIdx }))}
-                          className="h-4 w-4 text-teal-600 focus:ring-teal-600 border-slate-300"
-                        />
-                        <span className="text-sm">{opt}</span>
-                      </label>
-                    )
-                  })}
-                </div>
+                {q.type === 'short_essay' ? (
+                  <div>
+                    <textarea
+                      rows={4}
+                      value={typeof answers[String(q.id)] === 'string' ? (answers[String(q.id)] as string) : ''}
+                      onChange={(e) => setAnswers((prev) => ({ ...prev, [String(q.id)]: e.target.value }))}
+                      placeholder="Tuliskan jawaban esai singkat Anda di sini..."
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-1 focus:ring-teal-600"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {q.options.map((opt, optIdx) => {
+                      const checked = answers[String(q.id)] === optIdx
+                      return (
+                        <label
+                          key={optIdx}
+                          className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
+                            checked
+                              ? 'border-teal-600 bg-teal-50/50 text-slate-900'
+                              : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name={`question-${q.id}`}
+                            value={optIdx}
+                            checked={checked}
+                            onChange={() => setAnswers((prev) => ({ ...prev, [String(q.id)]: optIdx }))}
+                            className="h-4 w-4 text-teal-600 focus:ring-teal-600 border-slate-300"
+                          />
+                          <span className="text-sm">{opt}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             ))}
 

@@ -11,6 +11,7 @@ interface AssessmentPackageModalProps {
 
 interface QuestionDraft {
   prompt: string
+  type: 'multiple_choice' | 'short_essay'
   options: string[]
   correctOptionIndex: number
   weight: number
@@ -18,6 +19,7 @@ interface QuestionDraft {
 
 const createEmptyQuestion = (): QuestionDraft => ({
   prompt: '',
+  type: 'multiple_choice',
   options: ['', ''],
   correctOptionIndex: 0,
   weight: 10,
@@ -63,6 +65,7 @@ export const AssessmentPackageModal: React.FC<AssessmentPackageModalProps> = ({
             res.questions.length > 0
               ? res.questions.map((q) => ({
                   prompt: q.prompt,
+                  type: q.type === 'short_essay' ? 'short_essay' : 'multiple_choice',
                   options: q.options.length >= 2 ? q.options : ['', ''],
                   correctOptionIndex: q.correctOptionIndex,
                   weight: q.weight,
@@ -150,8 +153,9 @@ export const AssessmentPackageModal: React.FC<AssessmentPackageModalProps> = ({
         isActive,
         questions: questions.map((q) => ({
           prompt: q.prompt.trim(),
-          options: q.options.map((o) => o.trim()).filter((o) => o.length > 0),
-          correctOptionIndex: q.correctOptionIndex,
+          type: q.type,
+          options: q.type === 'multiple_choice' ? q.options.map((o) => o.trim()).filter((o) => o.length > 0) : [],
+          correctOptionIndex: q.type === 'multiple_choice' ? q.correctOptionIndex : 0,
           weight: Math.max(1, Number(q.weight) || 10),
         })),
       })
@@ -295,9 +299,24 @@ export const AssessmentPackageModal: React.FC<AssessmentPackageModalProps> = ({
               {questions.map((q, qIdx) => (
                 <div key={qIdx} className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
                   <div className="flex items-start justify-between gap-3">
-                    <span className="inline-flex items-center rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                      Soal #{qIdx + 1}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                        Soal #{qIdx + 1}
+                      </span>
+                      <select
+                        value={q.type}
+                        onChange={(e) =>
+                          handleQuestionChange(qIdx, {
+                            type: e.target.value === 'short_essay' ? 'short_essay' : 'multiple_choice',
+                          })
+                        }
+                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-700 focus:border-teal-500 focus:outline-none"
+                        aria-label={`Tipe soal ${qIdx + 1}`}
+                      >
+                        <option value="multiple_choice">Pilihan Ganda</option>
+                        <option value="short_essay">Esai Singkat (AI)</option>
+                      </select>
+                    </div>
                     <div className="flex items-center gap-3">
                       <label className="flex items-center gap-1.5 text-xs text-slate-600">
                         Bobot:
@@ -327,11 +346,20 @@ export const AssessmentPackageModal: React.FC<AssessmentPackageModalProps> = ({
                     required
                     value={q.prompt}
                     onChange={(e) => handleQuestionChange(qIdx, { prompt: e.target.value })}
-                    placeholder="Tuliskan pertanyaan pilihan ganda..."
+                    placeholder={
+                      q.type === 'short_essay'
+                        ? 'Tuliskan pertanyaan esai singkat...'
+                        : 'Tuliskan pertanyaan pilihan ganda...'
+                    }
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
                   />
 
-                  <div className="space-y-2">
+                  {q.type === 'short_essay' ? (
+                    <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                      Kandidat akan mengisi jawaban teks bebas. Penilaian dilakukan otomatis oleh AI (1 kredit per pengumpulan asesmen).
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
                     <span className="block text-xs font-medium text-slate-600">
                       Pilihan Jawaban (pilih satu kunci jawaban benar)
                     </span>
@@ -376,7 +404,8 @@ export const AssessmentPackageModal: React.FC<AssessmentPackageModalProps> = ({
                         + Tambah Opsi
                       </button>
                     )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

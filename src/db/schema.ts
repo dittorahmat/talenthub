@@ -310,6 +310,7 @@ export const assessmentAttempts = sqliteTable('assessment_attempts', {
   submittedAt: text('submitted_at'),
   answersJson: text('answers_json'),
   score: integer('score'),
+  aiSummary: text('ai_summary'),
   createdAt: text('created_at').notNull(),
 })
 
