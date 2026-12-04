@@ -66,3 +66,35 @@ export async function maybeAutoTriggerAssessment(
 
   return insertedRows[0] ?? null
 }
+
+export function parseAssessmentOptions(optionsJson: string): string[] {
+  try {
+    const parsed = JSON.parse(optionsJson)
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  } catch {
+    return []
+  }
+}
+
+export async function createPendingAssessmentAttempt(
+  orgId: number,
+  assessmentId: number,
+  applicantId: number,
+) {
+  const token = crypto.randomBytes(16).toString('hex')
+  const now = new Date().toISOString()
+
+  const [inserted] = await db
+    .insert(assessmentAttempts)
+    .values({
+      organizationId: orgId,
+      assessmentId,
+      applicantId,
+      token,
+      status: 'PENDING',
+      createdAt: now,
+    })
+    .returning()
+
+  return inserted
+}

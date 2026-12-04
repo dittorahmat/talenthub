@@ -1,13 +1,13 @@
 import { Hono } from 'hono'
 import { db } from '../db'
 import { jobs, applicants, assessments, assessmentQuestions, assessmentAttempts } from '../db/schema'
-import { eq, and, isNull, asc } from 'drizzle-orm'
+import { eq, and, isNull, asc, inArray } from 'drizzle-orm'
 import { OrgEnv, requireTenant } from '../middleware/orgContext'
 import { BatchQueueService } from '../services/batchQueueService'
 import { parsePipelineStages } from '../utils/pipelineStages'
 import { reserveCredit, commitCredit, refundCredit } from '../services/walletService'
 import { evaluateResume } from '../services/aiScreeningService'
-import { maybeAutoTriggerAssessment } from '../services/assessmentService'
+import { maybeAutoTriggerAssessment, parseAssessmentOptions } from '../services/assessmentService'
 
 export const jobsRouter = new Hono<OrgEnv>()
 
@@ -166,10 +166,25 @@ jobsRouter.get('/:id', async (c) => {
 
     const jobApplicants = await db.select().from(applicants).where(and(eq(applicants.jobId, id), eq(applicants.organizationId, orgId)))
 
-    const submittedAttempts = await db
-      .select()
-      .from(assessmentAttempts)
-      .where(and(eq(assessmentAttempts.organizationId, orgId), eq(assessmentAttempts.status, 'SUBMITTED')))
+    const jobAssessments = await db
+      .select({ id: assessments.id })
+      .from(assessments)
+      .where(and(eq(assessments.jobId, id), eq(assessments.organizationId, orgId)))
+    const jobAssessmentIds = jobAssessments.map((a) => a.id)
+
+    const submittedAttempts =
+      jobAssessmentIds.length > 0
+        ? await db
+            .select()
+            .from(assessmentAttempts)
+            .where(
+              and(
+                eq(assessmentAttempts.organizationId, orgId),
+                inArray(assessmentAttempts.assessmentId, jobAssessmentIds),
+                eq(assessmentAttempts.status, 'SUBMITTED'),
+              ),
+            )
+        : []
 
     const assessmentScoreByApplicant = new Map<number, number>()
     for (const att of submittedAttempts) {
@@ -502,28 +517,17 @@ jobsRouter.get('/:id/assessment', async (c) => {
       .where(and(eq(assessmentQuestions.assessmentId, assessment.id), eq(assessmentQuestions.organizationId, orgId)))
       .orderBy(asc(assessmentQuestions.sortOrder), asc(assessmentQuestions.id))
 
-    const questions = questionRows.map((q) => {
-      let options: string[] = []
-      try {
-        const parsed = JSON.parse(q.optionsJson)
-        if (Array.isArray(parsed)) {
-          options = parsed.map((opt) => String(opt))
-        }
-      } catch {
-        options = []
-      }
-      return {
-        id: q.id,
-        assessmentId: q.assessmentId,
-        prompt: q.prompt,
-        type: q.type,
-        options,
-        correctOptionIndex: q.correctOptionIndex,
-        weight: q.weight,
-        sortOrder: q.sortOrder,
-        createdAt: q.createdAt,
-      }
-    })
+    const questions = questionRows.map((q) => ({
+      id: q.id,
+      assessmentId: q.assessmentId,
+      prompt: q.prompt,
+      type: q.type,
+      options: parseAssessmentOptions(q.optionsJson),
+      correctOptionIndex: q.correctOptionIndex,
+      weight: q.weight,
+      sortOrder: q.sortOrder,
+      createdAt: q.createdAt,
+    }))
 
     return c.json({
       assessment: {

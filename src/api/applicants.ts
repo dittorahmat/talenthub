@@ -6,6 +6,7 @@ import { OrgEnv, requireTenant } from '../middleware/orgContext'
 import { generateInterviewQuestions, formatWhatsAppSummary } from '../utils/summaryExport'
 import { deleteDocument, getDocument } from '../services/documentStorage'
 import { recordDataAccessAuditLog } from '../services/auditLog'
+import { createPendingAssessmentAttempt } from '../services/assessmentService'
 import crypto from 'crypto'
 
 export const applicantsRouter = new Hono<OrgEnv>()
@@ -935,20 +936,7 @@ applicantsRouter.post('/:id/assessment-attempt', async (c) => {
     return c.json(existingRows[0], 200)
   }
 
-  const token = crypto.randomBytes(16).toString('hex')
-  const now = new Date().toISOString()
+  const created = await createPendingAssessmentAttempt(orgId, assessment.id, id)
 
-  const inserted = await db
-    .insert(assessmentAttempts)
-    .values({
-      organizationId: orgId,
-      assessmentId: assessment.id,
-      applicantId: id,
-      token,
-      status: 'PENDING',
-      createdAt: now,
-    })
-    .returning()
-
-  return c.json(inserted[0], 201)
+  return c.json(created, 201)
 })

@@ -12,6 +12,7 @@
   - Worker fetch handler wajib mendelegasikan non-API request (`!url.pathname.startsWith('/api')`) langsung ke `env.ASSETS.fetch(request)`.
   - Icon browser `favicon.ico` wajib berformat binary ICO standar, bukan teks SVG XML dengan ekstensi `.ico`.
   - Background queue handler (`queue(batch, env)`) dan request middleware wajib menginisialisasi D1 binding (`initCloudflareD1(env.DB)`) secara idempoten (cegah re-inisialisasi berulang jika instance DB sudah aktif).
+  - **Explicit `node:crypto` Import**: DILARANG memanggil `crypto.randomBytes` secara global tanpa `import crypto from 'node:crypto'` karena pada runtime Cloudflare Workers, global `crypto` adalah Web Crypto API yang tidak memiliki `.randomBytes`.
   - Skema dan seed remote D1 wajib direproduksi melalui script versioned `scripts/seed-d1.ts` (`bun run seed:d1` / `bun run seed:d1:remote`) dan tersimpan di `data/d1-schema-seed.sql`.
   - **No In-Memory State for Edge Distributed Operations**:
     - DILARANG menggunakan in-process / in-memory collections (`new Map()`, `new Set()`, array global modul) untuk menyimpan token keamanan publik, link sharing, rate limiter IP, atau data sesi yang diakses oleh pengguna atau pihak luar.

@@ -4,6 +4,7 @@ import { assessments, assessmentQuestions, assessmentAttempts } from '../db/sche
 import { eq, and, asc } from 'drizzle-orm'
 import { reserveCredit, commitCredit, refundCredit } from '../services/walletService'
 import { gradeEssayAnswers } from '../services/aiScreeningService'
+import { parseAssessmentOptions } from '../services/assessmentService'
 
 export const assessmentsRouter = new Hono()
 
@@ -65,23 +66,14 @@ assessmentsRouter.get('/public/:token', async (c) => {
     )
     .orderBy(asc(assessmentQuestions.sortOrder), asc(assessmentQuestions.id))
 
-  const questions = questionRows.map((q) => {
-    let options: string[] = []
-    try {
-      const parsed = JSON.parse(q.optionsJson)
-      if (Array.isArray(parsed)) options = parsed.map(String)
-    } catch {
-      options = []
-    }
-    return {
-      id: q.id,
-      prompt: q.prompt,
-      type: q.type,
-      options,
-      weight: q.weight,
-      sortOrder: q.sortOrder,
-    }
-  })
+  const questions = questionRows.map((q) => ({
+    id: q.id,
+    prompt: q.prompt,
+    type: q.type,
+    options: parseAssessmentOptions(q.optionsJson),
+    weight: q.weight,
+    sortOrder: q.sortOrder,
+  }))
 
   return c.json({
     status: currentStatus,

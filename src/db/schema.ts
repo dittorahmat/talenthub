@@ -290,7 +290,7 @@ export const assessmentQuestions = sqliteTable('assessment_questions', {
   assessmentId: integer('assessment_id').notNull().references(() => assessments.id, { onDelete: 'cascade' }),
   organizationId: integer('organization_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
   prompt: text('prompt').notNull(),
-  type: text('type').notNull().default('multiple_choice'),
+  type: text('type', { enum: ['multiple_choice', 'short_essay'] }).notNull().default('multiple_choice'),
   optionsJson: text('options_json').notNull(),
   correctOptionIndex: integer('correct_option_index').notNull(),
   weight: integer('weight').notNull().default(10),
