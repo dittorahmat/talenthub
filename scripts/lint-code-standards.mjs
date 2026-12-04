@@ -83,6 +83,24 @@ scanDirectory(join(process.cwd(), 'src/api'), (filePath) => {
       }
     }
   })
+
+  // 1c. Check for duplicate Hono route registrations (same router, method, and path)
+  const seenRoutes = new Set()
+  fileLines.forEach((line, idx) => {
+    const match = line.match(/^\s*(\w+)\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]/)
+    if (match) {
+      const routeKey = `${match[1]}.${match[2].toUpperCase()} ${match[3]}`
+      if (seenRoutes.has(routeKey)) {
+        VIOLATIONS.push({
+          file: filePath,
+          line: idx + 1,
+          reason: `Duplicate Hono route handler detected in ${relPath}: "${routeKey}".`
+        })
+      } else {
+        seenRoutes.add(routeKey)
+      }
+    }
+  })
 })
 
 const superadminFile = join(process.cwd(), 'src/pages/SuperadminPortal.tsx')
