@@ -266,6 +266,7 @@ export const dataAccessAuditLogs = sqliteTable('data_access_audit_logs', {
       'EXPORT_SUMMARY',
       'SHARE_LINK_CREATED',
       'SHARE_LINK_ACCESSED',
+      'ANONYMIZED',
     ],
   }).notNull(),
   metadata: text('metadata'),

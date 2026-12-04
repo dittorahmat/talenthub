@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { db } from '../db'
 import { jobs, applicants } from '../db/schema'
-import { eq, and } from 'drizzle-orm'
+import { eq, and, isNull } from 'drizzle-orm'
 import { OrgEnv, requireTenant } from '../middleware/orgContext'
 import { BatchQueueService } from '../services/batchQueueService'
 import { parsePipelineStages } from '../utils/pipelineStages'
@@ -248,7 +248,7 @@ jobsRouter.get('/:id/talent-pool', async (c) => {
     const orgApplicants = await db
       .select()
       .from(applicants)
-      .where(eq(applicants.organizationId, orgId))
+      .where(and(eq(applicants.organizationId, orgId), isNull(applicants.anonymizedAt)))
 
     const existingEmails = new Set(
       orgApplicants

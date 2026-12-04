@@ -54,6 +54,10 @@
   - Saat mengimplementasikan tiket dalam subagent atau memperbaiki temuan review, gunakan *targeted test execution* (`bun test tests/<specific-file>.test.ts`) selama siklus red-green-refactor untuk menghemat waktu dan token, dan jalankan verifikasi penuh (`bun run check && bun run test`) hanya pada gerbang final integrasi.
 - **Service Layer Drizzle Queries**:
   - Seluruh operasi query Drizzle di `src/services/` dan `src/api/` WAJIB menggunakan metode asynchronous (`await db.select()...`, `await db.insert()...`). Pemanggilan synchronous `.get()`, `.all()`, atau `.run()` dilarang keras dan otomatis diblokir oleh linter `scripts/lint-code-standards.mjs`.
+- **Route, Schema Enum, & Role Guard Hygiene**:
+  - Dilarang mendefinisikan route handler Hono duplikat pada path & HTTP method yang sama di satu router.
+  - Setiap `enum` kolom Drizzle di `src/db/schema.ts` wajib sinkron 1:1 dengan union type domain di `src/services/` (misal `AuditAction`).
+  - Role guard untuk operasi administratif organisasi (seperti retensi/anonymize) wajib menyertakan `'owner'` bersama `'admin'` dan `'superadmin'`, serta query rekomendasi kandidat wajib memfilter `isNull(applicants.anonymizedAt)`.
 - Dokumentasi akun default pengujian dan alur Better Auth tersimpan di [docs/auth-setup.md](docs/auth-setup.md).
 - **Navigation Pointers**:
   - Tenancy & Auth context: `src/middleware/orgContext.ts` (`requireTenant`), `src/api/auth.ts` (`SerializedUser`).
