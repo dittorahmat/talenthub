@@ -99,8 +99,18 @@ db.exec(`
     screening_verdict TEXT,
     screening_matched TEXT,
     screening_missing TEXT,
-    screening_exp_years INTEGER
+    screening_exp_years INTEGER,
+    consent_given_at TEXT
   );
+`)
+
+try {
+  db.exec(`ALTER TABLE applicants ADD COLUMN consent_given_at TEXT;`)
+} catch {
+  // Column already exists
+}
+
+db.exec(`
 
   CREATE TABLE IF NOT EXISTS notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -205,6 +215,17 @@ db.exec(`
     applicant_id INTEGER NOT NULL REFERENCES applicants(id) ON DELETE CASCADE,
     organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS data_access_audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    applicant_id INTEGER NOT NULL REFERENCES applicants(id) ON DELETE CASCADE,
+    actor_type TEXT NOT NULL,
+    actor_id TEXT,
+    action TEXT NOT NULL,
+    metadata TEXT,
     created_at TEXT NOT NULL
   );
 

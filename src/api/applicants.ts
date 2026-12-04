@@ -1,10 +1,11 @@
 import { Hono } from 'hono'
 import { db } from '../db'
-import { jobs, applicants, notes, activities, candidateShareTokens, candidateScorecards, candidateNotes } from '../db/schema'
+import { jobs, applicants, notes, activities, candidateShareTokens, candidateScorecards, candidateNotes, dataAccessAuditLogs } from '../db/schema'
 import { eq, desc, and, lt } from 'drizzle-orm'
 import { OrgEnv, requireTenant } from '../middleware/orgContext'
 import { generateInterviewQuestions, formatWhatsAppSummary } from '../utils/summaryExport'
 import { deleteDocument, getDocument } from '../services/documentStorage'
+import { recordDataAccessAuditLog } from '../services/auditLog'
 import crypto from 'crypto'
 
 export const applicantsRouter = new Hono<OrgEnv>()
@@ -25,7 +26,7 @@ function documentResponse(document: { data: ArrayBuffer; contentType: string }, 
 }
 
 applicantsRouter.post('/:id/share-token', async (c) => {
-  const { orgId } = requireTenant(c)
+  const { orgId, user } = requireTenant(c)
   const id = parseInt(c.req.param('id'))
   if (isNaN(id)) return c.notFound()
   const applicantList = await db
@@ -52,6 +53,15 @@ applicantsRouter.post('/:id/share-token', async (c) => {
     organizationId: orgId,
     expiresAt,
     createdAt,
+  })
+
+  await recordDataAccessAuditLog({
+    organizationId: orgId,
+    applicantId: id,
+    actorType: 'USER',
+    actorId: user.id,
+    action: 'SHARE_LINK_CREATED',
+    metadata: JSON.stringify({ expiresAt }),
   })
 
   return c.json({
@@ -86,6 +96,14 @@ applicantsRouter.get('/public/share/:token', async (c) => {
 
   const matched = applicant.screeningMatched ? applicant.screeningMatched.split(', ').filter(Boolean) : []
   const missing = applicant.screeningMissing ? applicant.screeningMissing.split(', ').filter(Boolean) : []
+
+  await recordDataAccessAuditLog({
+    organizationId: entry.organizationId,
+    applicantId: entry.applicantId,
+    actorType: 'PUBLIC_SHARE',
+    actorId: token.slice(0, 8),
+    action: 'SHARE_LINK_ACCESSED',
+  })
 
   return c.json({
     name: applicant.name,
@@ -125,11 +143,40 @@ applicantsRouter.get('/public/share/:token/resume', async (c) => {
   const document = await getDocument(applicant.resumePath)
   if (!document) return c.notFound()
 
+  await recordDataAccessAuditLog({
+    organizationId: entry.organizationId,
+    applicantId: entry.applicantId,
+    actorType: 'PUBLIC_SHARE',
+    actorId: token.slice(0, 8),
+    action: 'VIEW_RESUME',
+  })
+
   return documentResponse(document, applicant.resumeFilename || `resume-${applicant.id}`)
 })
 
-applicantsRouter.get('/:id/resume', async (c) => {
+applicantsRouter.get('/:id/audit-logs', async (c) => {
   const { orgId } = requireTenant(c)
+  const id = parseInt(c.req.param('id'))
+  if (isNaN(id)) return c.notFound()
+
+  const applicantList = await db
+    .select({ id: applicants.id })
+    .from(applicants)
+    .where(and(eq(applicants.id, id), eq(applicants.organizationId, orgId)))
+  if (applicantList.length === 0) return c.notFound()
+
+  const logs = await db
+    .select()
+    .from(dataAccessAuditLogs)
+    .where(and(eq(dataAccessAuditLogs.applicantId, id), eq(dataAccessAuditLogs.organizationId, orgId)))
+    .orderBy(desc(dataAccessAuditLogs.createdAt), desc(dataAccessAuditLogs.id))
+    .limit(50)
+
+  return c.json({ logs })
+})
+
+applicantsRouter.get('/:id/resume', async (c) => {
+  const { orgId, user } = requireTenant(c)
   const id = parseInt(c.req.param('id'))
   if (isNaN(id)) return c.notFound()
 
@@ -143,12 +190,20 @@ applicantsRouter.get('/:id/resume', async (c) => {
   const document = await getDocument(applicant.resumePath)
   if (!document) return c.notFound()
 
+  await recordDataAccessAuditLog({
+    organizationId: orgId,
+    applicantId: id,
+    actorType: 'USER',
+    actorId: user.id,
+    action: 'VIEW_RESUME',
+  })
+
   return documentResponse(document, applicant.resumeFilename || `resume-${id}`)
 })
 
 applicantsRouter.get('/:id/screening', async (c) => {
   try {
-    const { orgId } = requireTenant(c)
+    const { orgId, user } = requireTenant(c)
     const id = parseInt(c.req.param('id'))
     if (isNaN(id)) return c.notFound()
     const applicant = await db.select().from(applicants).where(and(eq(applicants.id, id), eq(applicants.organizationId, orgId))).get()
@@ -190,7 +245,7 @@ applicantsRouter.get('/:id/screening', async (c) => {
 // Trigger manual AI screening on an applicant (Ticket 05)
 applicantsRouter.post('/:id/screen', async (c) => {
   try {
-    const { orgId } = requireTenant(c)
+    const { orgId, user } = requireTenant(c)
     const id = parseInt(c.req.param('id'))
     if (isNaN(id)) return c.notFound()
 
@@ -235,7 +290,7 @@ applicantsRouter.post('/:id/screen', async (c) => {
 
 applicantsRouter.get('/:id/summary', async (c) => {
   try {
-    const { orgId } = requireTenant(c)
+    const { orgId, user } = requireTenant(c)
     const id = parseInt(c.req.param('id'))
     if (isNaN(id)) return c.notFound()
 
@@ -262,6 +317,14 @@ applicantsRouter.get('/:id/summary', async (c) => {
       missingSkills,
       expYears: a.screeningExpYears,
       interviewQuestions: questions
+    })
+
+    await recordDataAccessAuditLog({
+      organizationId: orgId,
+      applicantId: id,
+      actorType: 'USER',
+      actorId: user.id,
+      action: 'EXPORT_SUMMARY',
     })
 
     return c.json({
@@ -291,7 +354,7 @@ applicantsRouter.get('/:id/summary', async (c) => {
 
 applicantsRouter.get('/:id', async (c) => {
   try {
-    const { orgId } = requireTenant(c)
+    const { orgId, user } = requireTenant(c)
     const id = parseInt(c.req.param('id'))
     if (isNaN(id)) return c.notFound()
 
@@ -303,6 +366,14 @@ applicantsRouter.get('/:id', async (c) => {
     const appActivities = await db.select().from(activities).where(and(eq(activities.applicantId, id), eq(activities.organizationId, orgId))).orderBy(desc(activities.timestamp)).all()
 
     const a = applicant as any
+    await recordDataAccessAuditLog({
+      organizationId: orgId,
+      applicantId: id,
+      actorType: 'USER',
+      actorId: user.id,
+      action: 'VIEW_DETAIL',
+    })
+
     return c.json({
       id: applicant.id,
       organization_id: applicant.organizationId,
@@ -317,6 +388,7 @@ applicantsRouter.get('/:id', async (c) => {
       resume_filename: applicant.resumeFilename,
       resume_keywords: applicant.resumeKeywords,
       created_at: applicant.createdAt,
+      consentGivenAt: applicant.consentGivenAt ?? null,
       screening_status: a.screeningStatus ?? 'pending',
       screening_summary: a.screeningSummary ?? null,
       screening_score: a.screeningScore ?? null,
@@ -371,15 +443,15 @@ applicantsRouter.get('/:id', async (c) => {
 
 applicantsRouter.post('/', async (c) => {
   try {
-    const { orgId } = requireTenant(c)
+    const { orgId, user } = requireTenant(c)
     const data = await c.req.json()
-    const { name, email, phone, source, status, job_id } = data
+    const { name, email, phone, source, status, job_id, jobId, consentGiven } = data
 
     if (!name || !email) {
       return c.json({ error: 'Nama dan email wajib diisi' }, 400)
     }
 
-    const targetJobId = job_id || 1
+    const targetJobId = job_id || jobId || 1
     // Verify job belongs to this org
     const jobExists = await db.select().from(jobs).where(and(eq(jobs.id, targetJobId), eq(jobs.organizationId, orgId))).get()
     if (!jobExists) {
@@ -387,6 +459,7 @@ applicantsRouter.post('/', async (c) => {
     }
 
     const now = new Date().toISOString()
+    const consentGivenAt = consentGiven ? now : null
     const inserted = await db.insert(applicants).values({
       organizationId: orgId,
       jobId: targetJobId,
@@ -395,9 +468,20 @@ applicantsRouter.post('/', async (c) => {
       phone: phone || '',
       source: source || 'JobStreet',
       status: status || 'Applied',
+      consentGivenAt,
       createdAt: now,
       updatedAt: now
     }).returning().get()
+
+    if (consentGivenAt) {
+      await recordDataAccessAuditLog({
+        organizationId: orgId,
+        applicantId: inserted.id,
+        actorType: 'USER',
+        actorId: user.id,
+        action: 'CONSENT_RECORDED',
+      })
+    }
 
     await db.insert(activities).values({
       organizationId: orgId,
@@ -417,7 +501,8 @@ applicantsRouter.post('/', async (c) => {
       phone: inserted.phone,
       source: inserted.source,
       status: inserted.status,
-      created_at: inserted.createdAt
+      created_at: inserted.createdAt,
+      consentGivenAt: inserted.consentGivenAt ?? null,
     }, 201)
   } catch (err: any) {
     return c.json({ error: err.message }, 500)
@@ -426,7 +511,7 @@ applicantsRouter.post('/', async (c) => {
 
 applicantsRouter.patch('/:id/status', async (c) => {
   try {
-    const { orgId } = requireTenant(c)
+    const { orgId, user } = requireTenant(c)
     const id = parseInt(c.req.param('id'))
     if (isNaN(id)) return c.notFound()
 
@@ -459,7 +544,7 @@ applicantsRouter.patch('/:id/status', async (c) => {
 
 applicantsRouter.patch('/:id/notes', async (c) => {
   try {
-    const { orgId } = requireTenant(c)
+    const { orgId, user } = requireTenant(c)
     const id = parseInt(c.req.param('id'))
     if (isNaN(id)) return c.notFound()
 
@@ -501,7 +586,7 @@ applicantsRouter.patch('/:id/notes', async (c) => {
 
 applicantsRouter.delete('/:id', async (c) => {
   try {
-    const { orgId } = requireTenant(c)
+    const { orgId, user } = requireTenant(c)
     const id = parseInt(c.req.param('id'))
     if (isNaN(id)) return c.notFound()
 
@@ -518,7 +603,7 @@ applicantsRouter.delete('/:id', async (c) => {
 
 applicantsRouter.get('/:id/activities', async (c) => {
   try {
-    const { orgId } = requireTenant(c)
+    const { orgId, user } = requireTenant(c)
     const id = parseInt(c.req.param('id'))
     if (isNaN(id)) return c.notFound()
 
@@ -543,7 +628,7 @@ applicantsRouter.get('/:id/activities', async (c) => {
 // --- Scorecards & Team Activity Notes (Ticket 02) ---
 
 applicantsRouter.get('/:id/scorecards', async (c) => {
-  const { orgId } = requireTenant(c)
+  const { orgId, user } = requireTenant(c)
   const id = parseInt(c.req.param('id'))
   if (isNaN(id)) return c.notFound()
 
@@ -647,7 +732,7 @@ applicantsRouter.post('/:id/scorecards', async (c) => {
 })
 
 applicantsRouter.get('/:id/team-notes', async (c) => {
-  const { orgId } = requireTenant(c)
+  const { orgId, user } = requireTenant(c)
   const id = parseInt(c.req.param('id'))
   if (isNaN(id)) return c.notFound()
 

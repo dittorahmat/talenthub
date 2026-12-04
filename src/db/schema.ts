@@ -42,6 +42,7 @@ export const applicants = sqliteTable('applicants', {
   screeningMatched: text('screening_matched'),
   screeningMissing: text('screening_missing'),
   screeningExpYears: integer('screening_exp_years'),
+  consentGivenAt: text('consent_given_at'),
 })
 
 export const notes = sqliteTable('notes', {
@@ -248,5 +249,26 @@ export const candidateNotes = sqliteTable('candidate_notes', {
   content: text('content').notNull(),
   createdAt: text('created_at').notNull(),
 })
+
+export const dataAccessAuditLogs = sqliteTable('data_access_audit_logs', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  organizationId: integer('organization_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+  applicantId: integer('applicant_id').notNull().references(() => applicants.id, { onDelete: 'cascade' }),
+  actorType: text('actor_type', { enum: ['USER', 'PUBLIC_SHARE', 'SYSTEM'] }).notNull(),
+  actorId: text('actor_id'),
+  action: text('action', {
+    enum: [
+      'CONSENT_RECORDED',
+      'VIEW_DETAIL',
+      'VIEW_RESUME',
+      'EXPORT_SUMMARY',
+      'SHARE_LINK_CREATED',
+      'SHARE_LINK_ACCESSED',
+    ],
+  }).notNull(),
+  metadata: text('metadata'),
+  createdAt: text('created_at').notNull(),
+})
+
 
 
