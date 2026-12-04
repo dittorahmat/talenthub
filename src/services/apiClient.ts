@@ -657,4 +657,59 @@ export const TalentHubClient = {
       })
     },
   },
+
+  assessments: {
+    get: (jobId: number): Promise<AssessmentPackageResponse> => {
+      return request<AssessmentPackageResponse>(`/api/jobs/${jobId}/assessment`)
+    },
+    upsert: (jobId: number, payload: UpsertAssessmentInput): Promise<AssessmentPackageResponse> => {
+      return request<AssessmentPackageResponse>(`/api/jobs/${jobId}/assessment`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+    },
+  },
+}
+
+export interface AssessmentPackage {
+  id: number
+  organizationId: number
+  jobId: number
+  title: string
+  durationMinutes: number
+  autoTriggerMinScore: number | null
+  isActive: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AssessmentQuestionItem {
+  id?: number
+  assessmentId?: number
+  prompt: string
+  type: 'multiple_choice' | 'short_essay'
+  options: string[]
+  correctOptionIndex: number
+  weight: number
+  sortOrder?: number
+}
+
+export interface AssessmentPackageResponse {
+  assessment: AssessmentPackage | null
+  questions: AssessmentQuestionItem[]
+}
+
+export interface UpsertAssessmentInput {
+  title: string
+  durationMinutes: number
+  autoTriggerMinScore: number | null
+  isActive: boolean
+  questions: Array<{
+    prompt: string
+    type: 'multiple_choice' | 'short_essay'
+    options: string[]
+    correctOptionIndex: number
+    weight: number
+  }>
 }

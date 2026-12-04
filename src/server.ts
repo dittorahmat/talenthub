@@ -9,6 +9,7 @@ import { whatsappRouter } from './api/whatsapp'
 import { resumeRouter } from './api/resume'
 import { inboxRouter } from './api/inbox'
 import { assistantRouter } from './api/assistant'
+import { assessmentsRouter } from './api/assessments'
 import { organizationsRouter } from './api/organizations'
 import { walletRouter } from './api/wallet'
 import { onboardingRouter } from './api/onboarding'
@@ -46,6 +47,7 @@ app.route('/api/whatsapp', whatsappRouter)
 app.route('/api/applicants', resumeRouter)
 app.route('/api', inboxRouter)
 app.route('/api/assistant', assistantRouter)
+app.route('/api/assessments', assessmentsRouter)
 
 app.use('/uploads/*', serveStatic({ root: './public' }))
 app.use('/*', serveStatic({ root: './dist' }))

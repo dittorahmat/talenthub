@@ -1,12 +1,13 @@
 import { Hono } from 'hono'
 import { db } from '../db'
-import { jobs, applicants } from '../db/schema'
-import { eq, and, isNull } from 'drizzle-orm'
+import { jobs, applicants, assessments, assessmentQuestions, assessmentAttempts } from '../db/schema'
+import { eq, and, isNull, asc, inArray } from 'drizzle-orm'
 import { OrgEnv, requireTenant } from '../middleware/orgContext'
 import { BatchQueueService } from '../services/batchQueueService'
 import { parsePipelineStages } from '../utils/pipelineStages'
 import { reserveCredit, commitCredit, refundCredit } from '../services/walletService'
 import { evaluateResume } from '../services/aiScreeningService'
+import { maybeAutoTriggerAssessment, parseAssessmentOptions } from '../services/assessmentService'
 
 export const jobsRouter = new Hono<OrgEnv>()
 
@@ -163,7 +164,34 @@ jobsRouter.get('/:id', async (c) => {
     const job = await db.select().from(jobs).where(and(eq(jobs.id, id), eq(jobs.organizationId, orgId))).get()
     if (!job) return c.notFound()
 
-    const jobApplicants = await db.select().from(applicants).where(and(eq(applicants.jobId, id), eq(applicants.organizationId, orgId))).all()
+    const jobApplicants = await db.select().from(applicants).where(and(eq(applicants.jobId, id), eq(applicants.organizationId, orgId)))
+
+    const jobAssessments = await db
+      .select({ id: assessments.id })
+      .from(assessments)
+      .where(and(eq(assessments.jobId, id), eq(assessments.organizationId, orgId)))
+    const jobAssessmentIds = jobAssessments.map((a) => a.id)
+
+    const submittedAttempts =
+      jobAssessmentIds.length > 0
+        ? await db
+            .select()
+            .from(assessmentAttempts)
+            .where(
+              and(
+                eq(assessmentAttempts.organizationId, orgId),
+                inArray(assessmentAttempts.assessmentId, jobAssessmentIds),
+                eq(assessmentAttempts.status, 'SUBMITTED'),
+              ),
+            )
+        : []
+
+    const assessmentScoreByApplicant = new Map<number, number>()
+    for (const att of submittedAttempts) {
+      if (typeof att.score === 'number') {
+        assessmentScoreByApplicant.set(att.applicantId, att.score)
+      }
+    }
 
     const mappedApplicants = jobApplicants.map(a => {
       const ap = a as any
@@ -179,6 +207,7 @@ jobsRouter.get('/:id', async (c) => {
         resume_filename: a.resumeFilename,
         resume_keywords: a.resumeKeywords,
         created_at: a.createdAt,
+        assessment_score: assessmentScoreByApplicant.get(a.id) ?? null,
         screening_status: ap.screeningStatus ?? 'pending',
         screening_summary: ap.screeningSummary ?? null,
         screening_score: ap.screeningScore ?? null,
@@ -437,6 +466,8 @@ jobsRouter.post('/:id/talent-pool/import', async (c) => {
         `Settled Talent Pool import: ${sourceApplicant.name} -> ${targetJob.title}`
       )
 
+      await maybeAutoTriggerAssessment(orgId, targetJob.id, createdApplicant.id, evaluation.score)
+
       return c.json(updatedRows[0] ?? createdApplicant, 201)
     } catch (scoringErr: unknown) {
       await refundCredit(
@@ -450,6 +481,257 @@ jobsRouter.post('/:id/talent-pool/import', async (c) => {
     }
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to import candidate from talent pool'
+    return c.json({ error: message }, 500)
+  }
+})
+
+jobsRouter.get('/:id/assessment', async (c) => {
+  try {
+    const { orgId } = requireTenant(c)
+    const jobId = Number(c.req.param('id'))
+    if (!Number.isFinite(jobId) || jobId <= 0) {
+      return c.json({ error: 'ID lowongan tidak valid' }, 400)
+    }
+
+    const jobRows = await db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(eq(jobs.id, jobId), eq(jobs.organizationId, orgId)))
+    if (jobRows.length === 0) {
+      return c.json({ error: 'Lowongan tidak ditemukan' }, 404)
+    }
+
+    const assessmentRows = await db
+      .select()
+      .from(assessments)
+      .where(and(eq(assessments.jobId, jobId), eq(assessments.organizationId, orgId)))
+
+    if (assessmentRows.length === 0) {
+      return c.json({ assessment: null, questions: [] })
+    }
+
+    const assessment = assessmentRows[0]
+    const questionRows = await db
+      .select()
+      .from(assessmentQuestions)
+      .where(and(eq(assessmentQuestions.assessmentId, assessment.id), eq(assessmentQuestions.organizationId, orgId)))
+      .orderBy(asc(assessmentQuestions.sortOrder), asc(assessmentQuestions.id))
+
+    const questions = questionRows.map((q) => ({
+      id: q.id,
+      assessmentId: q.assessmentId,
+      prompt: q.prompt,
+      type: q.type,
+      options: parseAssessmentOptions(q.optionsJson),
+      correctOptionIndex: q.correctOptionIndex,
+      weight: q.weight,
+      sortOrder: q.sortOrder,
+      createdAt: q.createdAt,
+    }))
+
+    return c.json({
+      assessment: {
+        id: assessment.id,
+        organizationId: assessment.organizationId,
+        jobId: assessment.jobId,
+        title: assessment.title,
+        durationMinutes: assessment.durationMinutes,
+        autoTriggerMinScore: assessment.autoTriggerMinScore,
+        isActive: Boolean(assessment.isActive),
+        createdAt: assessment.createdAt,
+        updatedAt: assessment.updatedAt,
+      },
+      questions,
+    })
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Gagal memuat paket asesmen'
+    return c.json({ error: message }, 500)
+  }
+})
+
+const ASSESSMENT_MUTATION_ROLES = ['admin', 'recruiter', 'owner', 'superadmin'] as const
+
+interface AssessmentQuestionInput {
+  prompt: string
+  options: string[]
+  correctOptionIndex: number
+  weight?: number
+}
+
+jobsRouter.put('/:id/assessment', async (c) => {
+  try {
+    const { orgId, user } = requireTenant(c)
+    if (!ASSESSMENT_MUTATION_ROLES.includes(user.role as (typeof ASSESSMENT_MUTATION_ROLES)[number])) {
+      return c.json({ error: 'Akses ditolak: role Anda hanya memiliki izin baca.' }, 403)
+    }
+
+    const jobId = Number(c.req.param('id'))
+    if (!Number.isFinite(jobId) || jobId <= 0) {
+      return c.json({ error: 'ID lowongan tidak valid' }, 400)
+    }
+
+    const jobRows = await db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(eq(jobs.id, jobId), eq(jobs.organizationId, orgId)))
+    if (jobRows.length === 0) {
+      return c.json({ error: 'Lowongan tidak ditemukan' }, 404)
+    }
+
+    const body = await c.req.json() as {
+      title?: unknown
+      durationMinutes?: unknown
+      autoTriggerMinScore?: unknown
+      isActive?: unknown
+      questions?: unknown
+    }
+
+    const title = typeof body.title === 'string' ? body.title.trim() : ''
+    if (!title) {
+      return c.json({ error: 'Judul paket asesmen wajib diisi' }, 400)
+    }
+
+    const durationMinutes = typeof body.durationMinutes === 'number' && Number.isFinite(body.durationMinutes) && body.durationMinutes > 0
+      ? Math.round(body.durationMinutes)
+      : 30
+
+    let autoTriggerMinScore: number | null = null
+    if (body.autoTriggerMinScore !== null && body.autoTriggerMinScore !== undefined && body.autoTriggerMinScore !== '') {
+      const parsedMin = Number(body.autoTriggerMinScore)
+      if (!Number.isFinite(parsedMin) || parsedMin < 0 || parsedMin > 100) {
+        return c.json({ error: 'Skor minimum pemicu otomatis harus antara 0 hingga 100' }, 400)
+      }
+      autoTriggerMinScore = Math.round(parsedMin)
+    }
+
+    const isActive = body.isActive === undefined ? true : Boolean(body.isActive)
+    const rawQuestions = Array.isArray(body.questions) ? body.questions as AssessmentQuestionInput[] : []
+
+    const validatedQuestions: Array<{
+      prompt: string
+      type: 'multiple_choice' | 'short_essay'
+      options: string[]
+      correctOptionIndex: number
+      weight: number
+      sortOrder: number
+    }> = []
+
+    for (let i = 0; i < rawQuestions.length; i++) {
+      const q = rawQuestions[i]
+      const prompt = typeof q?.prompt === 'string' ? q.prompt.trim() : ''
+      if (!prompt) {
+        return c.json({ error: `Pertanyaan ke-${i + 1} wajib memiliki teks soal` }, 400)
+      }
+      const type: 'multiple_choice' | 'short_essay' =
+        (q as { type?: string })?.type === 'short_essay' ? 'short_essay' : 'multiple_choice'
+
+      let options: string[] = []
+      let correctOptionIndex = 0
+      if (type === 'multiple_choice') {
+        options = Array.isArray(q.options)
+          ? q.options.map((opt) => String(opt).trim()).filter((opt) => opt.length > 0)
+          : []
+        if (options.length < 2) {
+          return c.json({ error: `Pertanyaan ke-${i + 1} wajib memiliki minimal 2 pilihan jawaban` }, 400)
+        }
+        correctOptionIndex = typeof q.correctOptionIndex === 'number' ? Math.round(q.correctOptionIndex) : 0
+        if (correctOptionIndex < 0 || correctOptionIndex >= options.length) {
+          return c.json({ error: `Kunci jawaban pertanyaan ke-${i + 1} tidak valid` }, 400)
+        }
+      }
+      const weight = typeof q.weight === 'number' && Number.isFinite(q.weight) && q.weight > 0
+        ? Math.round(q.weight)
+        : 10
+      validatedQuestions.push({ prompt, type, options, correctOptionIndex, weight, sortOrder: i })
+    }
+
+    const now = new Date().toISOString()
+    const existingRows = await db
+      .select()
+      .from(assessments)
+      .where(and(eq(assessments.jobId, jobId), eq(assessments.organizationId, orgId)))
+
+    let assessmentRow
+    if (existingRows.length === 0) {
+      const inserted = await db
+        .insert(assessments)
+        .values({
+          organizationId: orgId,
+          jobId,
+          title,
+          durationMinutes,
+          autoTriggerMinScore,
+          isActive: isActive ? 1 : 0,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+      assessmentRow = inserted[0]
+    } else {
+      const updated = await db
+        .update(assessments)
+        .set({
+          title,
+          durationMinutes,
+          autoTriggerMinScore,
+          isActive: isActive ? 1 : 0,
+          updatedAt: now,
+        })
+        .where(and(eq(assessments.id, existingRows[0].id), eq(assessments.organizationId, orgId)))
+        .returning()
+      assessmentRow = updated[0]
+    }
+
+    await db
+      .delete(assessmentQuestions)
+      .where(and(eq(assessmentQuestions.assessmentId, assessmentRow.id), eq(assessmentQuestions.organizationId, orgId)))
+
+    const savedQuestions = []
+    for (const q of validatedQuestions) {
+      const insertedQ = await db
+        .insert(assessmentQuestions)
+        .values({
+          assessmentId: assessmentRow.id,
+          organizationId: orgId,
+          prompt: q.prompt,
+          type: q.type,
+          optionsJson: JSON.stringify(q.options),
+          correctOptionIndex: q.correctOptionIndex,
+          weight: q.weight,
+          sortOrder: q.sortOrder,
+          createdAt: now,
+        })
+        .returning()
+      const row = insertedQ[0]
+      savedQuestions.push({
+        id: row.id,
+        assessmentId: row.assessmentId,
+        prompt: row.prompt,
+        type: row.type,
+        options: q.options,
+        correctOptionIndex: row.correctOptionIndex,
+        weight: row.weight,
+        sortOrder: row.sortOrder,
+        createdAt: row.createdAt,
+      })
+    }
+
+    return c.json({
+      assessment: {
+        id: assessmentRow.id,
+        organizationId: assessmentRow.organizationId,
+        jobId: assessmentRow.jobId,
+        title: assessmentRow.title,
+        durationMinutes: assessmentRow.durationMinutes,
+        autoTriggerMinScore: assessmentRow.autoTriggerMinScore,
+        isActive: Boolean(assessmentRow.isActive),
+        createdAt: assessmentRow.createdAt,
+        updatedAt: assessmentRow.updatedAt,
+      },
+      questions: savedQuestions,
+    })
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Gagal menyimpan paket asesmen'
     return c.json({ error: message }, 500)
   }
 })

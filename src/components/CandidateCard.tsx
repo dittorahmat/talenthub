@@ -18,6 +18,7 @@ export interface Candidate {
   screening_status?: string
   screening_summary?: string
   screening_score?: number
+  assessment_score?: number | null
   screening_band?: string
   screening_matched?: string | string[]
   screening_missing?: string | string[]
@@ -182,6 +183,14 @@ export const CandidateCard: React.FC<CandidateCardProps> = ({
 
       {/* Match-% badge row — fixed height to prevent layout shift */}
       <div style={{ height: '22px', display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
+        {typeof candidate.assessment_score === 'number' && (
+          <span
+            className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-50 text-teal-700 border border-teal-200 mr-1.5"
+            title={`Skor Asesmen: ${candidate.assessment_score}/100`}
+          >
+            Asesmen {candidate.assessment_score}/100
+          </span>
+        )}
         {isProcessing ? (
           <span
             data-ch-shimmer

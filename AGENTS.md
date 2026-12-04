@@ -12,6 +12,7 @@
   - Worker fetch handler wajib mendelegasikan non-API request (`!url.pathname.startsWith('/api')`) langsung ke `env.ASSETS.fetch(request)`.
   - Icon browser `favicon.ico` wajib berformat binary ICO standar, bukan teks SVG XML dengan ekstensi `.ico`.
   - Background queue handler (`queue(batch, env)`) dan request middleware wajib menginisialisasi D1 binding (`initCloudflareD1(env.DB)`) secara idempoten (cegah re-inisialisasi berulang jika instance DB sudah aktif).
+  - **Explicit `node:crypto` Import**: DILARANG memanggil `crypto.randomBytes` secara global tanpa `import crypto from 'node:crypto'` karena pada runtime Cloudflare Workers, global `crypto` adalah Web Crypto API yang tidak memiliki `.randomBytes`.
   - Skema dan seed remote D1 wajib direproduksi melalui script versioned `scripts/seed-d1.ts` (`bun run seed:d1` / `bun run seed:d1:remote`) dan tersimpan di `data/d1-schema-seed.sql`.
   - **No In-Memory State for Edge Distributed Operations**:
     - DILARANG menggunakan in-process / in-memory collections (`new Map()`, `new Set()`, array global modul) untuk menyimpan token keamanan publik, link sharing, rate limiter IP, atau data sesi yang diakses oleh pengguna atau pihak luar.
@@ -51,7 +52,7 @@
 - **Test Database Self-Healing & Idempotency**:
   - Konfigurasi preload tes (`tests/setup.ts`) otomatis menginisialisasi skema tabel dasar D1/SQLite (`user`, `session`, `account`, `organizations`, `jobs`, `applicants`, `inbox_items`, dll.) secara idempoten jika file database lokal kosong atau belum di-seed, sehingga suite tes tidak boleh berasumsi manual seed sebelum dijalankan.
 - **Subagent Concurrency & Scoped Iteration**:
-  - Saat mengimplementasikan tiket dalam subagent atau memperbaiki temuan review, gunakan *targeted test execution* (`bun test tests/<specific-file>.test.ts`) selama siklus red-green-refactor untuk menghemat waktu dan token, dan jalankan verifikasi penuh (`bun run check && bun run test`) hanya pada gerbang final integrasi.
+  - Saat mengimplementasikan tiket dalam subagent atau memperbaiki temuan review, gunakan *targeted test execution* (`bun test tests/<specific-file>.test.ts`) + `node scripts/lint-code-standards.mjs` + `bun x tsc --noEmit` sebelum staging (`git add`), dan jalankan verifikasi penuh (`bun run check && bun run test`) pada gerbang final integrasi.
   - Pada Windows, subagent di worktree terpisah cukup melakukan `git add` atas perubahannya dan membiarkan koordinator menjalankan `git -C <worktree> commit` + `merge` agar terhindar dari kendala sandbox `env.exe` pada git pre-commit hook.
 - **Service Layer Drizzle Queries**:
   - Seluruh operasi query Drizzle di `src/services/` dan `src/api/` WAJIB menggunakan metode asynchronous (`await db.select()...`, `await db.insert()...`). Pemanggilan synchronous `.get()`, `.all()`, atau `.run()` dilarang keras dan otomatis diblokir oleh linter `scripts/lint-code-standards.mjs`.

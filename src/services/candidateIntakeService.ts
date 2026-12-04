@@ -16,6 +16,7 @@ import {
   CorruptedFileError,
   AIEvaluationResult,
 } from './aiScreeningService'
+import { maybeAutoTriggerAssessment } from './assessmentService'
 import {
   contentTypeForFilename,
   deleteDocument,
@@ -328,6 +329,8 @@ export class CandidateIntakeService {
             user: 'AI Screening System',
             timestamp: completionTime,
           })
+
+          await maybeAutoTriggerAssessment(orgId, jobId, applicantId, evaluation.score)
 
           return { evaluation, keywordsStr }
         }

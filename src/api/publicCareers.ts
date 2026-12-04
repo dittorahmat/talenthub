@@ -5,7 +5,7 @@ import { eq, and, desc, sql } from 'drizzle-orm'
 import { putDocument, contentTypeForFilename } from '../services/documentStorage'
 import { parsePipelineStages } from '../utils/pipelineStages'
 import { recordDataAccessAuditLog } from '../services/auditLog'
-import crypto from 'crypto'
+import crypto from 'node:crypto'
 
 export const publicCareersRouter = new Hono()
 

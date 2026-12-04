@@ -104,6 +104,46 @@ db.exec(`
     consent_given_at TEXT,
     anonymized_at TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS assessments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    duration_minutes INTEGER NOT NULL DEFAULT 30,
+    auto_trigger_min_score INTEGER,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS assessment_questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    assessment_id INTEGER NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    prompt TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'multiple_choice',
+    options_json TEXT NOT NULL,
+    correct_option_index INTEGER NOT NULL,
+    weight INTEGER NOT NULL DEFAULT 10,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS assessment_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    assessment_id INTEGER NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+    applicant_id INTEGER NOT NULL REFERENCES applicants(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    started_at TEXT,
+    expires_at TEXT,
+    submitted_at TEXT,
+    answers_json TEXT,
+    score INTEGER,
+    created_at TEXT NOT NULL
+  );
 `)
 
 try {
@@ -304,6 +344,14 @@ if (applicantColumns.length > 0) {
   const names = new Set(applicantColumns.map((col) => col.name))
   if (!names.has('source_applicant_id')) {
     db.exec('ALTER TABLE applicants ADD COLUMN source_applicant_id INTEGER;')
+  }
+}
+
+const attemptColumns = db.prepare('PRAGMA table_info(assessment_attempts)').all() as Array<{ name: string }>
+if (attemptColumns.length > 0) {
+  const names = new Set(attemptColumns.map((col) => col.name))
+  if (!names.has('ai_summary')) {
+    db.exec('ALTER TABLE assessment_attempts ADD COLUMN ai_summary TEXT;')
   }
 }
 
