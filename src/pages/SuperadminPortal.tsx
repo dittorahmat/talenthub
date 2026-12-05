@@ -79,17 +79,40 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
   const [injectStatus, setInjectStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
   const [injecting, setInjecting] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [globalMaintenance, setGlobalMaintenance] = useState<{ enabled: boolean; reason: string | null }>({
+    enabled: false,
+    reason: null,
+  })
+  const [tenantMaintenance, setTenantMaintenance] = useState<Record<number, { enabled: boolean; reason: string | null }>>({})
+  const [maintenanceReason, setMaintenanceReason] = useState<string>('')
+  const [maintenanceSaving, setMaintenanceSaving] = useState(false)
+  const [maintenanceFeedback, setMaintenanceFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
   const fetchData = async () => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/superadmin/overview')
+      const [res, maintRes] = await Promise.all([
+        fetch('/api/superadmin/overview'),
+        fetch('/api/superadmin/maintenance'),
+      ])
       if (!res.ok) throw new Error('Gagal memuat ringkasan portal superadmin')
       const json = (await res.json()) as SuperadminOverviewData
       setData(json)
       if (json.organizations?.length > 0 && selectedOrgId === null) {
         setSelectedOrgId(json.organizations[0].id)
+      }
+      if (maintRes.ok) {
+        const maintJson = (await maintRes.json()) as {
+          global: { enabled: boolean; reason: string | null }
+          tenants: Array<{ organizationId: number; enabled: boolean; reason: string | null }>
+        }
+        setGlobalMaintenance(maintJson.global)
+        const map: Record<number, { enabled: boolean; reason: string | null }> = {}
+        for (const t of maintJson.tenants) {
+          map[t.organizationId] = { enabled: t.enabled, reason: t.reason }
+        }
+        setTenantMaintenance(map)
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Terjadi kesalahan sistem'
@@ -102,6 +125,44 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
   useEffect(() => {
     fetchData()
   }, [])
+
+  const handleToggleMaintenance = async (
+    scope: 'global' | 'tenant',
+    enabled: boolean,
+    organizationId?: number
+  ) => {
+    setMaintenanceSaving(true)
+    setMaintenanceFeedback(null)
+    try {
+      const res = await fetch('/api/superadmin/maintenance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scope,
+          organizationId,
+          enabled,
+          reason: maintenanceReason.trim() || undefined,
+        }),
+      })
+      const json = (await res.json()) as { success?: boolean; error?: string }
+      if (!res.ok) {
+        throw new Error(json.error || 'Gagal memperbarui mode pemeliharaan.')
+      }
+      setMaintenanceFeedback({
+        type: 'success',
+        message:
+          scope === 'global'
+            ? `Mode pemeliharaan global ${enabled ? 'diaktifkan' : 'dinonaktifkan'}.`
+            : `Mode pemeliharaan tenant #${organizationId} ${enabled ? 'diaktifkan' : 'dinonaktifkan'}.`,
+      })
+      await fetchData()
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Gagal memperbarui mode pemeliharaan.'
+      setMaintenanceFeedback({ type: 'error', message: msg })
+    } finally {
+      setMaintenanceSaving(false)
+    }
+  }
 
   const handleInjectCredit = async (amountToExecute?: number) => {
     if (!selectedOrgId) return
@@ -245,6 +306,87 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
               </div>
             ))}
           </div>
+        </section>
+
+        {/* Maintenance / Read-Only Mode Controls */}
+        <section aria-label="Kontrol Mode Pemeliharaan" className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Mode Pemeliharaan (Read-Only)</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Menolak seluruh request mutasi (POST, PUT, PATCH, DELETE) dengan HTTP 503 kecuali endpoint Superadmin.
+              </p>
+            </div>
+            <span
+              className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                globalMaintenance.enabled
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
+            >
+              {globalMaintenance.enabled ? 'Global Maintenance Aktif' : 'Platform Normal'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <div className="md:col-span-2">
+              <label htmlFor="maintenance-reason" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Alasan Pemeliharaan (Opsional)
+              </label>
+              <input
+                id="maintenance-reason"
+                type="text"
+                value={maintenanceReason}
+                onChange={(e) => setMaintenanceReason(e.target.value)}
+                placeholder="Contoh: Pemeliharaan database terjadwal"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={maintenanceSaving}
+                onClick={() => handleToggleMaintenance('global', !globalMaintenance.enabled)}
+                className={`px-4 py-2 rounded-lg text-xs font-semibold transition shadow-xs disabled:opacity-50 ${
+                  globalMaintenance.enabled
+                    ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                    : 'bg-amber-600 hover:bg-amber-700 text-white'
+                }`}
+              >
+                {globalMaintenance.enabled ? 'Nonaktifkan Global' : 'Aktifkan Global'}
+              </button>
+              {selectedOrgId !== null && (
+                <button
+                  type="button"
+                  disabled={maintenanceSaving}
+                  onClick={() =>
+                    handleToggleMaintenance(
+                      'tenant',
+                      !(tenantMaintenance[selectedOrgId]?.enabled ?? false),
+                      selectedOrgId
+                    )
+                  }
+                  className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 transition shadow-xs disabled:opacity-50"
+                >
+                  {tenantMaintenance[selectedOrgId]?.enabled
+                    ? `Buka Tenant #${selectedOrgId}`
+                    : `Kunci Tenant #${selectedOrgId}`}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {maintenanceFeedback && (
+            <div
+              className={`rounded-lg border p-3 text-xs ${
+                maintenanceFeedback.type === 'success'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-red-200 bg-red-50 text-red-800'
+              }`}
+            >
+              {maintenanceFeedback.message}
+            </div>
+          )}
         </section>
 
         {/* Structured Form Card: Credit Ledger Adjustment */}

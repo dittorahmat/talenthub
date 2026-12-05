@@ -4,6 +4,11 @@ import { organizations, creditWallets, user, inboxItems, creditTransactions } fr
 import { eq, desc } from 'drizzle-orm'
 import { addCredit, CreditTransactionType } from '../services/walletService'
 import { getSessionFromRequest } from './auth'
+import {
+  listMaintenanceFlags,
+  setGlobalMaintenance,
+  setTenantMaintenance,
+} from '../services/maintenanceService'
 
 export const superadminRouter = new Hono()
 
@@ -91,6 +96,70 @@ superadminRouter.post('/inject-credit', async (c) => {
       },
       transaction: result.transaction,
     })
+  } catch (err: any) {
+    return c.json({ error: err.message }, 500)
+  }
+})
+
+// 3. GET /api/superadmin/maintenance
+superadminRouter.get('/maintenance', async (c) => {
+  try {
+    const flags = await listMaintenanceFlags()
+    const globalFlag = flags.find((f) => f.scope === 'global') ?? null
+    const tenantFlags = flags.filter((f) => f.scope === 'tenant')
+    return c.json({
+      global: {
+        enabled: Boolean(globalFlag?.enabled),
+        reason: globalFlag?.reason ?? null,
+        updatedAt: globalFlag?.updatedAt ?? null,
+      },
+      tenants: tenantFlags.map((f) => ({
+        organizationId: f.organizationId,
+        enabled: Boolean(f.enabled),
+        reason: f.reason ?? null,
+        updatedAt: f.updatedAt,
+      })),
+    })
+  } catch (err: any) {
+    return c.json({ error: err.message }, 500)
+  }
+})
+
+// 4. POST /api/superadmin/maintenance
+superadminRouter.post('/maintenance', async (c) => {
+  try {
+    const auth = await getSessionFromRequest(c)
+    const body = await c.req.json()
+    const { scope, organizationId, enabled, reason } = body as {
+      scope?: 'global' | 'tenant'
+      organizationId?: number
+      enabled?: boolean
+      reason?: string
+    }
+
+    if (scope !== 'global' && scope !== 'tenant') {
+      return c.json({ error: 'scope harus "global" atau "tenant"' }, 400)
+    }
+    if (typeof enabled !== 'boolean') {
+      return c.json({ error: 'enabled (boolean) wajib diisi' }, 400)
+    }
+
+    if (scope === 'global') {
+      const status = await setGlobalMaintenance(enabled, reason ?? null, auth?.user.email ?? null)
+      return c.json({ success: true, status })
+    }
+
+    if (!organizationId || typeof organizationId !== 'number') {
+      return c.json({ error: 'organizationId (number) wajib diisi untuk scope tenant' }, 400)
+    }
+
+    const orgList = await db.select().from(organizations).where(eq(organizations.id, organizationId))
+    if (orgList.length === 0) {
+      return c.json({ error: 'Organization tidak ditemukan' }, 404)
+    }
+
+    const status = await setTenantMaintenance(organizationId, enabled, reason ?? null, auth?.user.email ?? null)
+    return c.json({ success: true, status })
   } catch (err: any) {
     return c.json({ error: err.message }, 500)
   }

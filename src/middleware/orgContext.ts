@@ -41,6 +41,7 @@ export function requireTenant(c: Context<OrgEnv>): { orgId: number; user: Serial
  */
 const PUBLIC_ROUTE_PATTERNS: RegExp[] = [
   /^\/api\/health$/,
+  /^\/api\/maintenance\/status$/,
   /^\/api\/auth(\/|$)/,
   /^\/api\/onboarding(\/|$)/,
   /^\/api\/billing\/packages$/,
