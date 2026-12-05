@@ -312,6 +312,16 @@ db.exec(`
     content TEXT NOT NULL,
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS circuit_breaker_states (
+    service_name TEXT PRIMARY KEY,
+    state TEXT NOT NULL DEFAULT 'CLOSED',
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    last_failure_at TEXT,
+    opened_at TEXT,
+    next_attempt_at TEXT,
+    updated_at TEXT NOT NULL
+  );
 `)
 
 const columns = db.prepare('PRAGMA table_info(trial_claims)').all() as Array<{ name: string }>
