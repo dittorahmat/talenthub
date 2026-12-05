@@ -314,5 +314,16 @@ export const assessmentAttempts = sqliteTable('assessment_attempts', {
   createdAt: text('created_at').notNull(),
 })
 
+export const maintenanceFlags = sqliteTable('maintenance_flags', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  scope: text('scope', { enum: ['global', 'tenant'] }).notNull(),
+  organizationId: integer('organization_id').references(() => organizations.id, { onDelete: 'cascade' }),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false),
+  reason: text('reason'),
+  updatedBy: text('updated_by'),
+  updatedAt: text('updated_at').notNull(),
+})
+
+
 
 

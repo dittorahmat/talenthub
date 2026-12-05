@@ -5,6 +5,9 @@ import { initDocumentStorage } from './services/documentStorage'
 import { candidateIntakeService, CloudflareQueueAdapter } from './services/candidateIntakeService'
 import { DEFAULT_WORKER_ORIGIN, resolveAllowedOrigins } from './config/origins'
 import { orgMiddleware } from './middleware/orgContext'
+import { maintenanceMiddleware } from './middleware/maintenance'
+import { getMaintenanceStatus } from './services/maintenanceService'
+import { getSessionFromRequest } from './api/auth'
 import { jobsRouter } from './api/jobs'
 import { applicantsRouter } from './api/applicants'
 import { whatsappRouter } from './api/whatsapp'
@@ -51,12 +54,18 @@ app.use('*', async (c, next) => {
   await next()
 })
 app.use('/api/*', orgMiddleware)
+app.use('/api/*', maintenanceMiddleware)
 
 app.get('/api/health', (c) => c.json({
   status: 'ok',
   platform: 'Cloudflare Workers (workers.dev monolith)',
   timestamp: new Date().toISOString()
 }))
+app.get('/api/maintenance/status', async (c) => {
+  const auth = await getSessionFromRequest(c)
+  const status = await getMaintenanceStatus(auth?.user.organizationId ?? null)
+  return c.json(status)
+})
 
 app.route('/api/auth', authRouter)
 app.route('/api/superadmin', superadminRouter)

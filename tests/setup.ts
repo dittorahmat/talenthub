@@ -355,4 +355,16 @@ if (attemptColumns.length > 0) {
   }
 }
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS maintenance_flags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope TEXT NOT NULL,
+    organization_id INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    reason TEXT,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
+  );
+`)
+
 db.close()

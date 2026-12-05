@@ -72,6 +72,11 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [authChecked, setAuthChecked] = useState<boolean>(false)
   const [selectedJobId, setSelectedJobId] = useState<number | null>(() => parseRoute(window.location.hash).jobId)
+  const [maintenanceStatus, setMaintenanceStatus] = useState<{
+    active: boolean
+    scope: 'global' | 'tenant' | null
+    reason: string | null
+  } | null>(null)
 
   // Listen to hash route changes
   useEffect(() => {
@@ -112,6 +117,22 @@ export default function App() {
       })
   }, [])
 
+  // Check maintenance status on mount and when user changes
+  useEffect(() => {
+    fetch('/api/maintenance/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { active?: boolean; scope?: 'global' | 'tenant' | null; reason?: string | null } | null) => {
+        if (data && typeof data.active === 'boolean') {
+          setMaintenanceStatus({
+            active: data.active,
+            scope: data.scope ?? null,
+            reason: data.reason ?? null,
+          })
+        }
+      })
+      .catch(() => {})
+  }, [currentUser])
+
   const handleLoginSuccess = (user: AuthUser) => {
     setCurrentUser(user)
     if (user.role === 'superadmin') {
@@ -138,9 +159,29 @@ export default function App() {
     return <PublicAssessmentPage token={currentParsedRoute.assessmentToken} />
   }
 
+  const maintenanceBanner = maintenanceStatus?.active ? (
+    <div
+      role="status"
+      aria-live="polite"
+      className="w-full bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs font-medium text-center"
+    >
+      <span className="font-semibold">
+        {maintenanceStatus.scope === 'global'
+          ? 'Mode Pemeliharaan Platform Aktif (Read-Only):'
+          : 'Mode Pemeliharaan Organisasi Aktif (Read-Only):'}
+      </span>{' '}
+      {maintenanceStatus.reason || 'Perubahan data sementara dinonaktifkan. Anda tetap dapat melihat data yang ada.'}
+    </div>
+  ) : null
+
   // Route Dispatcher
   if (currentRoute === '#/login') {
-    return <LoginPage onLoginSuccess={handleLoginSuccess} />
+    return (
+      <>
+        {maintenanceBanner}
+        <LoginPage onLoginSuccess={handleLoginSuccess} />
+      </>
+    )
   }
 
   if (currentRoute === '#/register') {
