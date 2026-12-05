@@ -1,4 +1,5 @@
 import { unzipSync } from 'fflate'
+import { CircuitBreaker, CircuitOpenError } from '../utils/circuitBreaker'
 import {
   bandFor,
   verdictFor,
@@ -96,6 +97,8 @@ export interface GeminiProviderOptions {
   apiKey?: string
   model?: string
   fetchFn?: typeof fetch
+  circuitBreaker?: CircuitBreaker
+  timeoutMs?: number
 }
 
 export class GeminiProvider implements LLMProvider {
@@ -103,11 +106,22 @@ export class GeminiProvider implements LLMProvider {
   private apiKey: string | undefined
   private model: string
   private fetchFn: typeof fetch
+  private circuitBreaker: CircuitBreaker
+  private timeoutMs: number
 
   constructor(options?: GeminiProviderOptions) {
     this.apiKey = options?.apiKey ?? process.env.GEMINI_API_KEY
     this.model = options?.model ?? 'gemini-1.5-flash'
     this.fetchFn = options?.fetchFn ?? globalThis.fetch
+    this.timeoutMs = options?.timeoutMs ?? 15_000
+    this.circuitBreaker =
+      options?.circuitBreaker ??
+      new CircuitBreaker({
+        serviceName: 'llm-gemini',
+        failureThreshold: 3,
+        resetTimeoutMs: 30_000,
+        callTimeoutMs: this.timeoutMs,
+      })
   }
 
   async generateCompletion<T>(
@@ -118,35 +132,40 @@ export class GeminiProvider implements LLMProvider {
     if (!this.apiKey) return null
 
     try {
-      const body: Record<string, unknown> = {
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-        },
-      }
-      if (systemInstruction) {
-        body.systemInstruction = { parts: [{ text: systemInstruction }] }
-      }
+      return await this.circuitBreaker.execute(async () => {
+        const body: Record<string, unknown> = {
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+          },
+        }
+        if (systemInstruction) {
+          body.systemInstruction = { parts: [{ text: systemInstruction }] }
+        }
 
-      const response = await this.fetchFn(
-        `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent?key=${this.apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        },
-      )
+        const response = await this.fetchFn(
+          `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent?key=${this.apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          },
+        )
 
-      if (!response.ok) {
-        return null
-      }
+        if (!response.ok) {
+          throw new Error(`Gemini API error: HTTP ${response.status}`)
+        }
 
-      const data = (await response.json()) as any
-      const rawContent = data.candidates?.[0]?.content?.parts?.[0]?.text
-      if (!rawContent) return null
-      return JSON.parse(rawContent.trim()) as T
+        const data = (await response.json()) as any
+        const rawContent = data.candidates?.[0]?.content?.parts?.[0]?.text
+        if (!rawContent) return null
+        return JSON.parse(rawContent.trim()) as T
+      }, this.timeoutMs)
     } catch (err) {
+      if (err instanceof CircuitOpenError) {
+        throw err
+      }
       console.warn('GeminiProvider evaluation failed:', err)
       return null
     }
@@ -157,6 +176,8 @@ export interface OpenAIProviderOptions {
   apiKey?: string
   model?: string
   fetchFn?: typeof fetch
+  circuitBreaker?: CircuitBreaker
+  timeoutMs?: number
 }
 
 export class OpenAIProvider implements LLMProvider {
@@ -164,11 +185,22 @@ export class OpenAIProvider implements LLMProvider {
   private apiKey: string | undefined
   private model: string
   private fetchFn: typeof fetch
+  private circuitBreaker: CircuitBreaker
+  private timeoutMs: number
 
   constructor(options?: OpenAIProviderOptions) {
     this.apiKey = options?.apiKey ?? process.env.OPENAI_API_KEY
     this.model = options?.model ?? 'gpt-4o-mini'
     this.fetchFn = options?.fetchFn ?? globalThis.fetch
+    this.timeoutMs = options?.timeoutMs ?? 15_000
+    this.circuitBreaker =
+      options?.circuitBreaker ??
+      new CircuitBreaker({
+        serviceName: 'llm-openai',
+        failureThreshold: 3,
+        resetTimeoutMs: 30_000,
+        callTimeoutMs: this.timeoutMs,
+      })
   }
 
   async generateCompletion<T>(
@@ -179,35 +211,40 @@ export class OpenAIProvider implements LLMProvider {
     if (!this.apiKey) return null
 
     try {
-      const messages: Array<{ role: 'system' | 'user'; content: string }> = []
-      if (systemInstruction) {
-        messages.push({ role: 'system', content: systemInstruction })
-      }
-      messages.push({ role: 'user', content: prompt })
+      return await this.circuitBreaker.execute(async () => {
+        const messages: Array<{ role: 'system' | 'user'; content: string }> = []
+        if (systemInstruction) {
+          messages.push({ role: 'system', content: systemInstruction })
+        }
+        messages.push({ role: 'user', content: prompt })
 
-      const response = await this.fetchFn('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: this.model,
-          messages,
-          response_format: { type: 'json_object' },
-          temperature: 0.2,
-        }),
-      })
+        const response = await this.fetchFn('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: this.model,
+            messages,
+            response_format: { type: 'json_object' },
+            temperature: 0.2,
+          }),
+        })
 
-      if (!response.ok) {
-        return null
-      }
+        if (!response.ok) {
+          throw new Error(`OpenAI API error: HTTP ${response.status}`)
+        }
 
-      const data = (await response.json()) as any
-      const rawContent = data.choices?.[0]?.message?.content
-      if (!rawContent) return null
-      return JSON.parse(rawContent.trim()) as T
+        const data = (await response.json()) as any
+        const rawContent = data.choices?.[0]?.message?.content
+        if (!rawContent) return null
+        return JSON.parse(rawContent.trim()) as T
+      }, this.timeoutMs)
     } catch (err) {
+      if (err instanceof CircuitOpenError) {
+        throw err
+      }
       console.warn('OpenAIProvider evaluation failed:', err)
       return null
     }

@@ -324,6 +324,14 @@ export const maintenanceFlags = sqliteTable('maintenance_flags', {
   updatedAt: text('updated_at').notNull(),
 })
 
-
+export const circuitBreakerStates = sqliteTable('circuit_breaker_states', {
+  serviceName: text('service_name').primaryKey(),
+  state: text('state', { enum: ['CLOSED', 'OPEN', 'HALF_OPEN'] }).notNull().default('CLOSED'),
+  failureCount: integer('failure_count').notNull().default(0),
+  lastFailureAt: text('last_failure_at'),
+  openedAt: text('opened_at'),
+  nextAttemptAt: text('next_attempt_at'),
+  updatedAt: text('updated_at').notNull(),
+})
 
 
