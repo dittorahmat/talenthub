@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'bun:test'
+import { describe, it, expect, beforeEach, spyOn } from 'bun:test'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db'
 import {
@@ -17,7 +17,7 @@ import {
 import { GeminiProvider } from '../src/services/aiScreeningService'
 import { sendWhatsAppMessage } from '../src/services/whatsappService'
 import { candidateIntakeService } from '../src/services/candidateIntakeService'
-import { reserveCredit, getWalletBalance } from '../src/services/walletService'
+import { reserveCredit, getWallet, addCredit } from '../src/services/walletService'
 
 describe('CircuitBreaker, withTimeout, and CV Queue Auto-Refund', () => {
   const testService = 'test-external-service'
@@ -119,6 +119,7 @@ describe('CircuitBreaker, withTimeout, and CV Queue Auto-Refund', () => {
       .insert(organizations)
       .values({
         name: 'Circuit Test Org',
+        slug: 'circuit-test-org-' + Date.now(),
         creditBalance: 10,
         createdAt: new Date().toISOString(),
       })
@@ -135,6 +136,7 @@ describe('CircuitBreaker, withTimeout, and CV Queue Auto-Refund', () => {
         type: 'Full-time',
         status: 'Active',
         applicantsCount: 0,
+        postedAt: new Date().toISOString(),
         createdAt: new Date().toISOString(),
       })
       .returning()
@@ -145,9 +147,12 @@ describe('CircuitBreaker, withTimeout, and CV Queue Auto-Refund', () => {
         organizationId: org.id,
         jobId: job.id,
         name: 'Budi Santoso',
-        fileName: 'budi.txt',
+        filename: 'budi.txt',
+        filePath: '/tmp/budi.txt',
+        fileUrl: '/tmp/budi.txt',
         status: 'queued',
         score: 0,
+        createdAt: new Date().toISOString(),
         band: 'Weak',
         verdict: 'Pass',
         rationale: '',
@@ -155,18 +160,17 @@ describe('CircuitBreaker, withTimeout, and CV Queue Auto-Refund', () => {
       })
       .returning()
 
+    await addCredit(org.id, 10, 'TOPUP', 'test-seed')
     await reserveCredit(org.id, 1, `batch-inbox-${item.id}`, 'Reserve for test')
-    expect(await getWalletBalance(org.id)).toBe(9)
+    expect((await getWallet(org.id)).balance).toBe(9)
 
     // Spy/mock evaluateResume via module-level or by triggering CircuitOpenError
     // We can test the catch behavior by passing an invalid/corrupted? No, corrupted gives 'error'.
     // Instead, let's verify via a direct CircuitOpenError thrown from evaluateResume
     const aiService = await import('../src/services/aiScreeningService')
-    const origEval = aiService.evaluateResume
-    // @ts-expect-error test override
-    aiService.evaluateResume = async () => {
-      throw new CircuitOpenError('llm-gemini', new Date(Date.now() + 30_000).toISOString())
-    }
+    const spy = spyOn(aiService, 'evaluateResume').mockRejectedValueOnce(
+      new CircuitOpenError('llm-gemini', new Date(Date.now() + 30_000).toISOString())
+    )
 
     try {
       await candidateIntakeService.processInboxItem({
@@ -175,15 +179,16 @@ describe('CircuitBreaker, withTimeout, and CV Queue Auto-Refund', () => {
         itemId: item.id,
         buffer: Buffer.from('Experienced Backend Engineer with TypeScript and Node.js'),
         filename: 'budi.txt',
+        filePath: '/tmp/budi.txt',
+        fileUrl: '/tmp/budi.txt',
         jobTitle: 'Backend Engineer',
       })
     } finally {
-      // @ts-expect-error restore
-      aiService.evaluateResume = origEval
+      spy.mockRestore()
     }
 
     // Credit should be refunded back to 10
-    expect(await getWalletBalance(org.id)).toBe(10)
+    expect((await getWallet(org.id)).balance).toBe(10)
 
     const [updatedItem] = await db
       .select()
