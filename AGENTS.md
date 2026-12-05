@@ -53,6 +53,7 @@
   - Konfigurasi preload tes (`tests/setup.ts`) otomatis menginisialisasi skema tabel dasar D1/SQLite (`user`, `session`, `account`, `organizations`, `jobs`, `applicants`, `inbox_items`, dll.) secara idempoten jika file database lokal kosong atau belum di-seed, sehingga suite tes tidak boleh berasumsi manual seed sebelum dijalankan.
 - **Subagent Concurrency & Scoped Iteration**:
   - Saat mengimplementasikan tiket dalam subagent atau memperbaiki temuan review, gunakan *targeted test execution* (`bun test tests/<specific-file>.test.ts`) + `node scripts/lint-code-standards.mjs` + `bun x tsc --noEmit` sebelum staging (`git add`), dan jalankan verifikasi penuh (`bun run check && bun run test`) pada gerbang final integrasi.
+  - Jika worktree subagent di Windows tidak memiliki `node_modules`, buat *directory junction* (`cmd /c mklink /J node_modules <main-repo>\node_modules`) agar targeted test dan `tsc --noEmit` tetap bisa dijalankan sebelum merge.
   - Pada Windows, subagent di worktree terpisah cukup melakukan `git add` atas perubahannya dan membiarkan koordinator menjalankan `git -C <worktree> commit` + `merge` agar terhindar dari kendala sandbox `env.exe` pada git pre-commit hook.
 - **Service Layer Drizzle Queries**:
   - Seluruh operasi query Drizzle di `src/services/` dan `src/api/` WAJIB menggunakan metode asynchronous (`await db.select()...`, `await db.insert()...`). Pemanggilan synchronous `.get()`, `.all()`, atau `.run()` dilarang keras dan otomatis diblokir oleh linter `scripts/lint-code-standards.mjs`.
