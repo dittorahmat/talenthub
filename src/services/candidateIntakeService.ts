@@ -9,6 +9,7 @@ import {
   getWallet,
   executeMetered,
 } from './walletService'
+import { CircuitOpenError } from '../utils/circuitBreaker'
 import {
   evaluateResume,
   isCorruptedOrUnreadableBuffer,
@@ -673,19 +674,24 @@ export class CandidateIntakeService {
         .where(eq(inboxItems.id, itemId))
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : 'Unknown error'
+      const isCircuitOpen = err instanceof CircuitOpenError
       console.error(`[CandidateIntakeService] Failed to process inbox item #${itemId}:`, err)
       await refundCredit(
         orgId,
         1,
         'REFUND_PROCESSING_ERROR',
-        `Refund 1 credit: error pemrosesan CV ${filename} (Batch Item #${itemId})`
+        isCircuitOpen
+          ? `Refund 1 credit: circuit breaker terbuka untuk ${filename} (Batch Item #${itemId})`
+          : `Refund 1 credit: error pemrosesan CV ${filename} (Batch Item #${itemId})`
       ).catch(() => {})
 
       await db
         .update(inboxItems)
         .set({
-          status: 'error',
-          rationale: `Gagal memproses berkas: ${errMsg}`,
+          status: isCircuitOpen ? 'retryable' : 'error',
+          rationale: isCircuitOpen
+            ? `Layanan AI sedang sibuk (circuit breaker terbuka). Kredit dikembalikan, silakan coba lagi.`
+            : `Gagal memproses berkas: ${errMsg}`,
         })
         .where(eq(inboxItems.id, itemId))
         .catch(() => {})

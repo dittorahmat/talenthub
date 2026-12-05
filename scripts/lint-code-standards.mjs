@@ -245,6 +245,28 @@ scanDirectory(join(process.cwd(), 'src'), (filePath) => {
       reason: 'CRLF line ending detected. Seluruh file di src/ wajib menggunakan LF.'
     })
   }
+  if (filePath.endsWith('.ts') || filePath.endsWith('.tsx')) {
+    const normalizedPath = filePath.replace(/\\/g, '/')
+    const isScopedStrict = normalizedPath.includes('/src/services/') || normalizedPath.endsWith('/src/api/superadmin.ts')
+    if (isScopedStrict) {
+      content.split('\n').forEach((line, idx) => {
+        if (/\bcatch\s*\([^)]*:\s*any\b/.test(line)) {
+          VIOLATIONS.push({
+            file: filePath,
+            line: idx + 1,
+            reason: 'Banned "catch (err: any)" detected. Gunakan "catch (err: unknown)" dengan narrowing.'
+          })
+        }
+        if (/https:\/\/wa\.me\//.test(line) && !normalizedPath.endsWith('/src/utils/outreach.ts')) {
+          VIOLATIONS.push({
+            file: filePath,
+            line: idx + 1,
+            reason: 'Ad-hoc "https://wa.me/" URL construction detected. Wajib gunakan buildWhatsAppUrl() dari src/utils/outreach.ts.'
+          })
+        }
+      })
+    }
+  }
   if (filePath.endsWith('.tsx')) {
     content.split('\n').forEach((line, idx) => {
       if (/minmax\(\s*(3[2-9]\d|[4-9]\d\d)px/.test(line) && !line.includes('// allow-wide-minmax')) {

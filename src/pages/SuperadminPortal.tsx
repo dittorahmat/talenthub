@@ -69,6 +69,15 @@ interface InjectCreditResponse {
   }
 }
 
+interface RevokeSessionsResponse {
+  success?: boolean
+  error?: string
+  scope?: 'tenant' | 'global'
+  organizationId?: number | null
+  revokedCount?: number
+  message?: string
+}
+
 export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
   const [data, setData] = useState<SuperadminOverviewData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -78,18 +87,43 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
   const [injectNote, setInjectNote] = useState<string>('Penyesuaian saldo operasional')
   const [injectStatus, setInjectStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
   const [injecting, setInjecting] = useState(false)
+  const [revokingScope, setRevokingScope] = useState<'tenant' | 'global' | null>(null)
+  const [revokeStatus, setRevokeStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [globalMaintenance, setGlobalMaintenance] = useState<{ enabled: boolean; reason: string | null }>({
+    enabled: false,
+    reason: null,
+  })
+  const [tenantMaintenance, setTenantMaintenance] = useState<Record<number, { enabled: boolean; reason: string | null }>>({})
+  const [maintenanceReason, setMaintenanceReason] = useState<string>('')
+  const [maintenanceSaving, setMaintenanceSaving] = useState(false)
+  const [maintenanceFeedback, setMaintenanceFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
   const fetchData = async () => {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/superadmin/overview')
+      const [res, maintRes] = await Promise.all([
+        fetch('/api/superadmin/overview'),
+        fetch('/api/superadmin/maintenance'),
+      ])
       if (!res.ok) throw new Error('Gagal memuat ringkasan portal superadmin')
       const json = (await res.json()) as SuperadminOverviewData
       setData(json)
       if (json.organizations?.length > 0 && selectedOrgId === null) {
         setSelectedOrgId(json.organizations[0].id)
+      }
+      if (maintRes.ok) {
+        const maintJson = (await maintRes.json()) as {
+          global: { enabled: boolean; reason: string | null }
+          tenants: Array<{ organizationId: number; enabled: boolean; reason: string | null }>
+        }
+        setGlobalMaintenance(maintJson.global)
+        const map: Record<number, { enabled: boolean; reason: string | null }> = {}
+        for (const t of maintJson.tenants) {
+          map[t.organizationId] = { enabled: t.enabled, reason: t.reason }
+        }
+        setTenantMaintenance(map)
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Terjadi kesalahan sistem'
@@ -102,6 +136,44 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
   useEffect(() => {
     fetchData()
   }, [])
+
+  const handleToggleMaintenance = async (
+    scope: 'global' | 'tenant',
+    enabled: boolean,
+    organizationId?: number
+  ) => {
+    setMaintenanceSaving(true)
+    setMaintenanceFeedback(null)
+    try {
+      const res = await fetch('/api/superadmin/maintenance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scope,
+          organizationId,
+          enabled,
+          reason: maintenanceReason.trim() || undefined,
+        }),
+      })
+      const json = (await res.json()) as { success?: boolean; error?: string }
+      if (!res.ok) {
+        throw new Error(json.error || 'Gagal memperbarui mode pemeliharaan.')
+      }
+      setMaintenanceFeedback({
+        type: 'success',
+        message:
+          scope === 'global'
+            ? `Mode pemeliharaan global ${enabled ? 'diaktifkan' : 'dinonaktifkan'}.`
+            : `Mode pemeliharaan tenant #${organizationId} ${enabled ? 'diaktifkan' : 'dinonaktifkan'}.`,
+      })
+      await fetchData()
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Gagal memperbarui mode pemeliharaan.'
+      setMaintenanceFeedback({ type: 'error', message: msg })
+    } finally {
+      setMaintenanceSaving(false)
+    }
+  }
 
   const handleInjectCredit = async (amountToExecute?: number) => {
     if (!selectedOrgId) return
@@ -147,6 +219,40 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
       })
     } finally {
       setInjecting(false)
+    }
+  }
+
+  const handleRevokeSessions = async (organizationId?: number) => {
+    const scope: 'tenant' | 'global' = organizationId ? 'tenant' : 'global'
+    setRevokingScope(scope)
+    setRevokeStatus(null)
+
+    try {
+      const res = await fetch('/api/superadmin/sessions/revoke', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(organizationId ? { organizationId } : {}),
+      })
+
+      const result = (await res.json()) as RevokeSessionsResponse
+      if (!res.ok) {
+        throw new Error(result.error || 'Gagal mencabut sesi aktif.')
+      }
+
+      setRevokeStatus({
+        type: 'success',
+        message: result.message || 'Sesi aktif berhasil dicabut.',
+      })
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Terjadi galat saat mencabut sesi.'
+      setRevokeStatus({
+        type: 'error',
+        message: msg,
+      })
+    } finally {
+      setRevokingScope(null)
     }
   }
 
@@ -245,6 +351,87 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
               </div>
             ))}
           </div>
+        </section>
+
+        {/* Maintenance / Read-Only Mode Controls */}
+        <section aria-label="Kontrol Mode Pemeliharaan" className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Mode Pemeliharaan (Read-Only)</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Menolak seluruh request mutasi (POST, PUT, PATCH, DELETE) dengan HTTP 503 kecuali endpoint Superadmin.
+              </p>
+            </div>
+            <span
+              className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                globalMaintenance.enabled
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
+            >
+              {globalMaintenance.enabled ? 'Global Maintenance Aktif' : 'Platform Normal'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <div className="md:col-span-2">
+              <label htmlFor="maintenance-reason" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Alasan Pemeliharaan (Opsional)
+              </label>
+              <input
+                id="maintenance-reason"
+                type="text"
+                value={maintenanceReason}
+                onChange={(e) => setMaintenanceReason(e.target.value)}
+                placeholder="Contoh: Pemeliharaan database terjadwal"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={maintenanceSaving}
+                onClick={() => handleToggleMaintenance('global', !globalMaintenance.enabled)}
+                className={`px-4 py-2 rounded-lg text-xs font-semibold transition shadow-xs disabled:opacity-50 ${
+                  globalMaintenance.enabled
+                    ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                    : 'bg-amber-600 hover:bg-amber-700 text-white'
+                }`}
+              >
+                {globalMaintenance.enabled ? 'Nonaktifkan Global' : 'Aktifkan Global'}
+              </button>
+              {selectedOrgId !== null && (
+                <button
+                  type="button"
+                  disabled={maintenanceSaving}
+                  onClick={() =>
+                    handleToggleMaintenance(
+                      'tenant',
+                      !(tenantMaintenance[selectedOrgId]?.enabled ?? false),
+                      selectedOrgId
+                    )
+                  }
+                  className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 transition shadow-xs disabled:opacity-50"
+                >
+                  {tenantMaintenance[selectedOrgId]?.enabled
+                    ? `Buka Tenant #${selectedOrgId}`
+                    : `Kunci Tenant #${selectedOrgId}`}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {maintenanceFeedback && (
+            <div
+              className={`rounded-lg border p-3 text-xs ${
+                maintenanceFeedback.type === 'success'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-red-200 bg-red-50 text-red-800'
+              }`}
+            >
+              {maintenanceFeedback.message}
+            </div>
+          )}
         </section>
 
         {/* Structured Form Card: Credit Ledger Adjustment */}
@@ -368,6 +555,59 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
                   {injecting ? 'Memproses...' : 'Terapkan Mutasi'}
                 </button>
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Emergency Kill-Switch: Session Revocation */}
+        <section className="bg-white border border-slate-200 rounded-xl p-6 md:p-8 space-y-5 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-5">
+            <div>
+              <h2 className="text-base font-bold tracking-tight text-slate-900">
+                Kontrol Keamanan &amp; Darurat (Session Kill-Switch)
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Cabut seluruh sesi aktif pengguna pada tenant terpilih atau secara global di seluruh platform.
+              </p>
+            </div>
+          </div>
+
+          {revokeStatus && (
+            <div
+              className={`text-xs p-4 rounded-lg border ${
+                revokeStatus.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-medium'
+                  : 'bg-red-50 border-red-200 text-red-800'
+              }`}
+            >
+              {revokeStatus.message}
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="text-xs text-slate-600">
+              Tenant target saat ini:{' '}
+              <span className="font-semibold text-slate-900">
+                {selectedOrg ? `${selectedOrg.name} (#${selectedOrg.id})` : 'Belum dipilih'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={revokingScope !== null || !selectedOrgId}
+                onClick={() => selectedOrgId && handleRevokeSessions(selectedOrgId)}
+                className="text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 px-4 py-2.5 rounded-lg transition shadow-xs disabled:opacity-50"
+              >
+                {revokingScope === 'tenant' ? 'Mencabut Sesi Tenant...' : 'Cabut Sesi Tenant Terpilih'}
+              </button>
+              <button
+                type="button"
+                disabled={revokingScope !== null}
+                onClick={() => handleRevokeSessions()}
+                className="text-xs font-semibold text-white bg-red-600 hover:bg-red-700 px-4 py-2.5 rounded-lg transition shadow-xs disabled:opacity-50"
+              >
+                {revokingScope === 'global' ? 'Mencabut Semua Sesi...' : 'Cabut Semua Sesi Global'}
+              </button>
             </div>
           </div>
         </section>

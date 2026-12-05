@@ -1,9 +1,14 @@
 import { Hono } from 'hono'
 import { db } from '../db'
-import { organizations, creditWallets, user, inboxItems, creditTransactions } from '../db/schema'
-import { eq, desc } from 'drizzle-orm'
+import { organizations, creditWallets, user, inboxItems, creditTransactions, session } from '../db/schema'
+import { eq, desc, inArray } from 'drizzle-orm'
 import { addCredit, CreditTransactionType } from '../services/walletService'
 import { getSessionFromRequest } from './auth'
+import {
+  listMaintenanceFlags,
+  setGlobalMaintenance,
+  setTenantMaintenance,
+} from '../services/maintenanceService'
 
 export const superadminRouter = new Hono()
 
@@ -53,8 +58,8 @@ superadminRouter.get('/overview', async (c) => {
       recentBatches: recentQueues,
       recentAuditLogs: enrichedAudits,
     })
-  } catch (err: any) {
-    return c.json({ error: err.message }, 500)
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500)
   }
 })
 
@@ -91,7 +96,132 @@ superadminRouter.post('/inject-credit', async (c) => {
       },
       transaction: result.transaction,
     })
-  } catch (err: any) {
-    return c.json({ error: err.message }, 500)
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500)
+  }
+})
+
+// 3. GET /api/superadmin/maintenance
+superadminRouter.get('/maintenance', async (c) => {
+  try {
+    const flags = await listMaintenanceFlags()
+    const globalFlag = flags.find((f) => f.scope === 'global') ?? null
+    const tenantFlags = flags.filter((f) => f.scope === 'tenant')
+    return c.json({
+      global: {
+        enabled: Boolean(globalFlag?.enabled),
+        reason: globalFlag?.reason ?? null,
+        updatedAt: globalFlag?.updatedAt ?? null,
+      },
+      tenants: tenantFlags.map((f) => ({
+        organizationId: f.organizationId,
+        enabled: Boolean(f.enabled),
+        reason: f.reason ?? null,
+        updatedAt: f.updatedAt,
+      })),
+    })
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500)
+  }
+})
+
+// 4. POST /api/superadmin/sessions/revoke
+superadminRouter.post('/sessions/revoke', async (c) => {
+  try {
+    const auth = await getSessionFromRequest(c)
+    const body = (await c.req.json().catch(() => ({}))) as { organizationId?: number | null }
+    const rawOrgId = body?.organizationId
+
+    if (rawOrgId !== undefined && rawOrgId !== null) {
+      if (typeof rawOrgId !== 'number' || !Number.isInteger(rawOrgId) || rawOrgId <= 0) {
+        return c.json({ error: 'organizationId harus berupa bilangan bulat positif' }, 400)
+      }
+
+      const orgList = await db.select().from(organizations).where(eq(organizations.id, rawOrgId))
+      const org = orgList[0]
+      if (!org) {
+        return c.json({ error: 'Organization tidak ditemukan' }, 404)
+      }
+
+      const orgUsers = await db.select({ id: user.id }).from(user).where(eq(user.organizationId, rawOrgId))
+      const userIds = orgUsers.map((u) => u.id)
+
+      let revokedCount = 0
+      if (userIds.length > 0) {
+        const deleted = await db
+          .delete(session)
+          .where(inArray(session.userId, userIds))
+          .returning({ id: session.id })
+        revokedCount = deleted.length
+      }
+
+      console.info(
+        `[AUDIT] SUPERADMIN_SESSION_REVOKE scope=tenant organizationId=${rawOrgId} revokedCount=${revokedCount} actorUserId=${auth?.user.id ?? 'unknown'}`
+      )
+
+      return c.json({
+        success: true,
+        scope: 'tenant' as const,
+        organizationId: rawOrgId,
+        revokedCount,
+        message: `Berhasil mencabut ${revokedCount} sesi aktif untuk organisasi ${org.name}`,
+      })
+    }
+
+    const deleted = await db.delete(session).returning({ id: session.id })
+    const revokedCount = deleted.length
+
+    console.info(
+      `[AUDIT] SUPERADMIN_SESSION_REVOKE scope=global organizationId=null revokedCount=${revokedCount} actorUserId=${auth?.user.id ?? 'unknown'}`
+    )
+
+    return c.json({
+      success: true,
+      scope: 'global' as const,
+      organizationId: null,
+      revokedCount,
+      message: `Berhasil mencabut seluruh ${revokedCount} sesi aktif secara global`,
+    })
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500)
+  }
+})
+// 5. POST /api/superadmin/maintenance
+superadminRouter.post('/maintenance', async (c) => {
+  try {
+    const auth = await getSessionFromRequest(c)
+    const body = await c.req.json()
+    const { scope, organizationId, enabled, reason } = body as {
+      scope?: 'global' | 'tenant'
+      organizationId?: number
+      enabled?: boolean
+      reason?: string
+    }
+
+    if (scope !== 'global' && scope !== 'tenant') {
+      return c.json({ error: 'scope harus "global" atau "tenant"' }, 400)
+    }
+    if (typeof enabled !== 'boolean') {
+      return c.json({ error: 'enabled (boolean) wajib diisi' }, 400)
+    }
+
+    if (scope === 'global') {
+      const status = await setGlobalMaintenance(enabled, reason ?? null, auth?.user.email ?? null)
+      return c.json({ success: true, status })
+    }
+
+    if (!organizationId || typeof organizationId !== 'number') {
+      return c.json({ error: 'organizationId (number) wajib diisi untuk scope tenant' }, 400)
+    }
+
+    const orgList = await db.select().from(organizations).where(eq(organizations.id, organizationId))
+    if (orgList.length === 0) {
+      return c.json({ error: 'Organization tidak ditemukan' }, 404)
+    }
+
+    const status = await setTenantMaintenance(organizationId, enabled, reason ?? null, auth?.user.email ?? null)
+    return c.json({ success: true, status })
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500)
   }
 })

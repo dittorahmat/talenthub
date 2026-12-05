@@ -235,7 +235,7 @@ export async function executeMetered<T>(
       result,
       transaction: committed.transaction,
     }
-  } catch (error: any) {
+  } catch (error: unknown) {
     const isCorrupt = isCorruptedFileError(error)
 
     const refundReason: CreditTransactionType = isCorrupt
