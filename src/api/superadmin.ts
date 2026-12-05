@@ -58,8 +58,8 @@ superadminRouter.get('/overview', async (c) => {
       recentBatches: recentQueues,
       recentAuditLogs: enrichedAudits,
     })
-  } catch (err: any) {
-    return c.json({ error: err.message }, 500)
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500)
   }
 })
 
@@ -96,8 +96,8 @@ superadminRouter.post('/inject-credit', async (c) => {
       },
       transaction: result.transaction,
     })
-  } catch (err: any) {
-    return c.json({ error: err.message }, 500)
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500)
   }
 })
 
@@ -120,8 +120,8 @@ superadminRouter.get('/maintenance', async (c) => {
         updatedAt: f.updatedAt,
       })),
     })
-  } catch (err: any) {
-    return c.json({ error: err.message }, 500)
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500)
   }
 })
 
@@ -182,8 +182,8 @@ superadminRouter.post('/sessions/revoke', async (c) => {
       revokedCount,
       message: `Berhasil mencabut seluruh ${revokedCount} sesi aktif secara global`,
     })
-  } catch (err: any) {
-    return c.json({ error: err.message }, 500)
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500)
   }
 })
 // 5. POST /api/superadmin/maintenance
@@ -221,7 +221,7 @@ superadminRouter.post('/maintenance', async (c) => {
 
     const status = await setTenantMaintenance(organizationId, enabled, reason ?? null, auth?.user.email ?? null)
     return c.json({ success: true, status })
-  } catch (err: any) {
-    return c.json({ error: err.message }, 500)
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Internal server error' }, 500)
   }
 })

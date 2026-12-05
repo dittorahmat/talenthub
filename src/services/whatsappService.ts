@@ -1,4 +1,5 @@
 import { CircuitBreaker, CircuitOpenError } from '../utils/circuitBreaker'
+import { buildWhatsAppUrl, normalizeE164Phone } from '../utils/outreach'
 
 export interface WhatsAppSendOptions {
   phone: string
@@ -24,8 +25,8 @@ export interface WhatsAppSendResult {
 export async function sendWhatsAppMessage(
   options: WhatsAppSendOptions,
 ): Promise<WhatsAppSendResult> {
-  const cleanPhone = options.phone.replace(/[\s\-+]/g, '')
-  const link = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(options.message)}`
+  const cleanPhone = normalizeE164Phone(options.phone)
+  const link = buildWhatsAppUrl({ phone: options.phone, candidateName: '', customMessage: options.message }) ?? ''
   const gatewayUrl = options.gatewayUrl ?? process.env.WHATSAPP_GATEWAY_URL
 
   if (!gatewayUrl) {
