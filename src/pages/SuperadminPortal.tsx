@@ -69,6 +69,15 @@ interface InjectCreditResponse {
   }
 }
 
+interface RevokeSessionsResponse {
+  success?: boolean
+  error?: string
+  scope?: 'tenant' | 'global'
+  organizationId?: number | null
+  revokedCount?: number
+  message?: string
+}
+
 export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
   const [data, setData] = useState<SuperadminOverviewData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -78,6 +87,8 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
   const [injectNote, setInjectNote] = useState<string>('Penyesuaian saldo operasional')
   const [injectStatus, setInjectStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
   const [injecting, setInjecting] = useState(false)
+  const [revokingScope, setRevokingScope] = useState<'tenant' | 'global' | null>(null)
+  const [revokeStatus, setRevokeStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
 
   const fetchData = async () => {
@@ -147,6 +158,40 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
       })
     } finally {
       setInjecting(false)
+    }
+  }
+
+  const handleRevokeSessions = async (organizationId?: number) => {
+    const scope: 'tenant' | 'global' = organizationId ? 'tenant' : 'global'
+    setRevokingScope(scope)
+    setRevokeStatus(null)
+
+    try {
+      const res = await fetch('/api/superadmin/sessions/revoke', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(organizationId ? { organizationId } : {}),
+      })
+
+      const result = (await res.json()) as RevokeSessionsResponse
+      if (!res.ok) {
+        throw new Error(result.error || 'Gagal mencabut sesi aktif.')
+      }
+
+      setRevokeStatus({
+        type: 'success',
+        message: result.message || 'Sesi aktif berhasil dicabut.',
+      })
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Terjadi galat saat mencabut sesi.'
+      setRevokeStatus({
+        type: 'error',
+        message: msg,
+      })
+    } finally {
+      setRevokingScope(null)
     }
   }
 
@@ -368,6 +413,59 @@ export function SuperadminPortal({ onBackToApp }: SuperadminPortalProps) {
                   {injecting ? 'Memproses...' : 'Terapkan Mutasi'}
                 </button>
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Emergency Kill-Switch: Session Revocation */}
+        <section className="bg-white border border-slate-200 rounded-xl p-6 md:p-8 space-y-5 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-5">
+            <div>
+              <h2 className="text-base font-bold tracking-tight text-slate-900">
+                Kontrol Keamanan &amp; Darurat (Session Kill-Switch)
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Cabut seluruh sesi aktif pengguna pada tenant terpilih atau secara global di seluruh platform.
+              </p>
+            </div>
+          </div>
+
+          {revokeStatus && (
+            <div
+              className={`text-xs p-4 rounded-lg border ${
+                revokeStatus.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-medium'
+                  : 'bg-red-50 border-red-200 text-red-800'
+              }`}
+            >
+              {revokeStatus.message}
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="text-xs text-slate-600">
+              Tenant target saat ini:{' '}
+              <span className="font-semibold text-slate-900">
+                {selectedOrg ? `${selectedOrg.name} (#${selectedOrg.id})` : 'Belum dipilih'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={revokingScope !== null || !selectedOrgId}
+                onClick={() => selectedOrgId && handleRevokeSessions(selectedOrgId)}
+                className="text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 px-4 py-2.5 rounded-lg transition shadow-xs disabled:opacity-50"
+              >
+                {revokingScope === 'tenant' ? 'Mencabut Sesi Tenant...' : 'Cabut Sesi Tenant Terpilih'}
+              </button>
+              <button
+                type="button"
+                disabled={revokingScope !== null}
+                onClick={() => handleRevokeSessions()}
+                className="text-xs font-semibold text-white bg-red-600 hover:bg-red-700 px-4 py-2.5 rounded-lg transition shadow-xs disabled:opacity-50"
+              >
+                {revokingScope === 'global' ? 'Mencabut Semua Sesi...' : 'Cabut Semua Sesi Global'}
+              </button>
             </div>
           </div>
         </section>
