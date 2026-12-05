@@ -21,8 +21,15 @@
     {
       "binding": "CV_STORAGE",
       "bucket_name": "talenthub-cvs"
+    },
+    {
+      "binding": "BACKUP_STORAGE",
+      "bucket_name": "talenthub-backups"
     }
   ],
+  "triggers": {
+    "crons": ["0 2 * * *"]
+  },
   "queues": {
     "producers": [
       {

@@ -3,6 +3,7 @@ import { cors } from 'hono/cors'
 import { initCloudflareD1 } from './db'
 import { initDocumentStorage } from './services/documentStorage'
 import { candidateIntakeService, CloudflareQueueAdapter } from './services/candidateIntakeService'
+import { runDailyD1Backup } from './services/backup'
 import { DEFAULT_WORKER_ORIGIN, resolveAllowedOrigins } from './config/origins'
 import { orgMiddleware } from './middleware/orgContext'
 import { jobsRouter } from './api/jobs'
@@ -24,6 +25,7 @@ import { publicCareersRouter } from './api/publicCareers'
 export interface Env {
   DB: D1Database
   CV_STORAGE: R2Bucket
+  BACKUP_STORAGE?: R2Bucket
   CV_QUEUE: Queue
   ASSETS: Fetcher
 }
@@ -103,5 +105,19 @@ export default {
         message.retry()
       }
     }
+  },
+  async scheduled(event: ScheduledEvent, env: Env, _ctx: ExecutionContext): Promise<void> {
+    if (env.DB) {
+      initCloudflareD1(env.DB)
+    }
+    if (!env.BACKUP_STORAGE) {
+      console.warn('[Cloudflare Cron Worker] BACKUP_STORAGE binding is not configured; skipping D1 backup.')
+      return
+    }
+    const scheduledTime = event.scheduledTime ? new Date(event.scheduledTime) : new Date()
+    const result = await runDailyD1Backup(env.BACKUP_STORAGE, scheduledTime)
+    console.log(
+      `[Cloudflare Cron Worker] D1 backup completed: ${result.key} (pruned ${result.deletedKeys.length} expired backups)`,
+    )
   }
 }
